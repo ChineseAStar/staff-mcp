@@ -1,56 +1,9 @@
-:root {
-    color-scheme: light;
-    --bg-primary: #ffffff;
-    --bg-secondary: #f7f8fa;
-    --text-primary: #111827;
-    --text-secondary: #4b5563;
-    --text-muted: #9ca3af;
-    --color-primary: #3b82f6;
-    --color-primary-hover: #2563eb;
-    --color-border: #e8eaef;
-    --interactive-hover: #eef0f4;
-    --app-radius-control: 10px;
-    --font-family:
-        system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    --font-code-family:
-        ui-monospace, 'SFMono-Regular', 'Cascadia Code', monospace;
-    font-family: var(--font-family);
-    color: var(--text-primary);
-    background: var(--bg-primary);
-}
-:root.dark {
-    color-scheme: dark;
-    --bg-primary: #101316;
-    --bg-secondary: #15181d;
-    --text-primary: #f1f2f4;
-    --text-secondary: #c6cbd3;
-    --text-muted: #6e7480;
-    --color-border: #262b32;
-    --interactive-hover: #1c2026;
-}
-*,
-*::before,
-*::after {
-    box-sizing: border-box;
-}
-html,
-body,
-#root {
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-}
-body {
-    -webkit-font-smoothing: antialiased;
-}
 .terminal-app {
     height: 100%;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    font-size: 12px;
+    background: var(--bg-primary);
 }
 .toolbar {
     display: flex;
@@ -70,7 +23,7 @@ body {
 }
 .terminal-mark {
     color: var(--text-muted);
-    font: 600 15px var(--font-code-family);
+    font: 600 var(--font-size-base) var(--font-code-family);
 }
 .shell {
     max-width: 180px;
@@ -97,34 +50,16 @@ body {
     min-height: 32px;
 }
 button {
-    border: 1px solid var(--color-border);
-    border-radius: var(--app-radius-control);
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    font: inherit;
     min-height: 32px;
-    padding: 5px 10px;
-    cursor: pointer;
     white-space: nowrap;
-}
-button:hover:not(:disabled) {
-    background: var(--interactive-hover);
 }
 button.primary {
     background: var(--color-primary);
-    color: white;
+    color: var(--text-inverse);
     border-color: transparent;
 }
 button.primary:hover:not(:disabled) {
     background: var(--color-primary-hover);
-}
-button:disabled {
-    opacity: 0.45;
-    cursor: default;
-}
-button:focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
 }
 .status {
     display: flex;
@@ -137,15 +72,14 @@ button:focus-visible {
     line-height: 1.5;
 }
 .status[data-error] {
-    color: #b42332;
-}
-.dark .status[data-error] {
-    color: #ff9da6;
+    color: var(--color-danger);
 }
 .terminal-surface {
     flex: 1;
     min-width: 0;
     min-height: 0;
+    font-family: var(--font-code-family);
+    font-size: var(--font-size-code);
     margin: 0 10px 4px;
     overflow: hidden;
 }
@@ -170,7 +104,7 @@ button:focus-visible {
     }
     .path {
         flex-basis: 100%;
-        font-size: 11px;
+        font-size: var(--font-size-small);
     }
     .actions {
         gap: 4px;

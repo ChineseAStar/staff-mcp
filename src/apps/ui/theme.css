@@ -1,0 +1,173 @@
+:root {
+    color-scheme: light;
+    --background: #ffffff;
+    --foreground: #171717;
+    --color-primary: #3b82f6;
+    --color-primary-hover: #2563eb;
+    --color-primary-light: #eef4ff;
+    --color-surface: #f7f8fa;
+    --color-surface-hover: #eef0f4;
+    --color-surface-active: #e9f0fe;
+    --color-border: #e8eaef;
+    --color-border-light: #f0f2f5;
+    --color-overlay: rgb(0 0 0 / 30%);
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-tertiary: #6b7280;
+    --text-muted: #9ca3af;
+    --text-inverse: #ffffff;
+    --bg-primary: #ffffff;
+    --bg-secondary: #f7f8fa;
+    --bg-tertiary: #eef0f4;
+    --bg-muted: #e4e7ec;
+    --interactive-hover: #eef0f4;
+    --interactive-active: #e3e6eb;
+    --interactive-focus: #3b82f6;
+    --input-bg: #ffffff;
+    --input-border: #d5d9e0;
+    --input-focus-border: #3b82f6;
+    --app-radius-control: 12px;
+    --font-size-base: 16px;
+    --app-panel-solid: #fcfcfd;
+    --app-panel-border: rgb(17 24 39 / 6.5%);
+    --color-success: #18753c;
+    --color-warning: #8b6600;
+    --color-danger: #b42332;
+    --code-bg: #f6f8fa;
+    --code-fg: #24292e;
+    --inline-code-bg: rgb(175 184 193 / 20%);
+    --syntax-comment: #6a737d;
+    --syntax-builtin: #e36209;
+    --syntax-tag: #22863a;
+    --syntax-keyword: #d73a49;
+    --syntax-string: #032f62;
+    --syntax-number: #005cc5;
+    --syntax-function: #6f42c1;
+    --syntax-invalid: #b31d28;
+    --font-family:
+        system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-code-family:
+        ui-monospace, 'SFMono-Regular', 'Cascadia Code', monospace;
+    font-family: var(--font-family);
+    --font-size-ui: calc(var(--font-size-base) * 0.875);
+    --font-size-small: calc(var(--font-size-base) * 0.75);
+    --font-size-code: calc(var(--font-size-base) * 0.85);
+    --line-height-body: 1.5;
+    --line-height-code: 1.45;
+    font-size: var(--font-size-base);
+    color: var(--text-primary);
+    background: var(--app-panel-solid);
+}
+:root.dark {
+    --color-success: #91d5a5;
+    --color-warning: #ebcb8b;
+    --color-danger: #ff9da6;
+    --code-bg: var(--bg-tertiary);
+    --code-fg: #e6edf3;
+    --inline-code-bg: rgb(110 118 129 / 40%);
+    --syntax-comment: #8b949e;
+    --syntax-builtin: #ffa657;
+    --syntax-tag: #7ee787;
+    --syntax-keyword: #ff7b72;
+    --syntax-string: #a5d6ff;
+    --syntax-number: #79c0ff;
+    --syntax-function: #d2a8ff;
+    --syntax-invalid: #ffa198;
+    color-scheme: dark;
+    --background: #0b0d10;
+    --foreground: #e8eaed;
+    --color-primary-light: rgb(59 130 246 / 15%);
+    --color-surface: #15181d;
+    --color-surface-hover: #1c2026;
+    --color-surface-active: #23272e;
+    --color-border: #262b32;
+    --color-border-light: #1f2329;
+    --color-overlay: rgb(0 0 0 / 50%);
+    --text-primary: #f1f2f4;
+    --text-secondary: #c6cbd3;
+    --text-tertiary: #959ba5;
+    --text-muted: #6e7480;
+    --bg-primary: #101316;
+    --bg-secondary: #0b0e11;
+    --bg-tertiary: #1b1f25;
+    --bg-muted: #262b32;
+    --interactive-hover: #1c2026;
+    --interactive-active: #252a31;
+    --input-bg: #181c21;
+    --input-border: #2b3038;
+    --app-panel-solid: #111419;
+    --app-panel-border: rgb(255 255 255 / 6.5%);
+}
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+html,
+body,
+#root {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+}
+body {
+    font-size: var(--font-size-ui);
+    -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea,
+select {
+    font: inherit;
+    color: inherit;
+}
+button,
+select {
+    -webkit-tap-highlight-color: transparent;
+}
+
+button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--app-radius-control);
+    background: var(--bg-primary);
+    min-height: 30px;
+    padding: 5px 10px;
+    cursor: pointer;
+    line-height: 1.35;
+    flex-shrink: 0;
+}
+button:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+}
+button:active:not(:disabled) {
+    background: var(--color-surface-active);
+}
+button:disabled,
+select:disabled {
+    cursor: default;
+    opacity: 0.42;
+}
+button svg {
+    flex: none;
+}
+:focus-visible {
+    outline: 2px solid var(--interactive-focus);
+    outline-offset: 2px;
+}
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}

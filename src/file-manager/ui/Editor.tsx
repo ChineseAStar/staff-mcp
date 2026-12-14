@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import { basicSetup, EditorView } from 'codemirror';
 import { Compartment, EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { tags } from '@lezer/highlight';
+import { syntaxHighlighting } from '@codemirror/language';
 import { indentWithTab } from '@codemirror/commands';
+import { subscribeTheme } from '../../apps/ui/theme';
 import { language } from './languages';
+import { syntax } from './syntax';
 
 interface Props {
     id: string;
@@ -65,51 +66,7 @@ export function TextEditor(props: Props) {
                 doc: initial.text,
                 extensions: [
                     basicSetup,
-                    syntaxHighlighting(
-                        HighlightStyle.define([
-                            {
-                                tag: tags.keyword,
-                                color: 'var(--syntax-keyword)',
-                            },
-                            {
-                                tag: [tags.name, tags.propertyName],
-                                color: 'var(--text-primary)',
-                            },
-                            {
-                                tag: [tags.string, tags.inserted],
-                                color: 'var(--syntax-string)',
-                            },
-                            {
-                                tag: [tags.number, tags.bool, tags.null],
-                                color: 'var(--syntax-number)',
-                            },
-                            {
-                                tag: [
-                                    tags.function(tags.variableName),
-                                    tags.tagName,
-                                ],
-                                color: 'var(--syntax-function)',
-                            },
-                            {
-                                tag: [tags.comment, tags.meta],
-                                color: 'var(--text-muted)',
-                            },
-                            {
-                                tag: [tags.heading, tags.strong],
-                                fontWeight: 'bold',
-                            },
-                            { tag: tags.emphasis, fontStyle: 'italic' },
-                            {
-                                tag: tags.link,
-                                color: 'var(--color-primary)',
-                                textDecoration: 'underline',
-                            },
-                            {
-                                tag: [tags.invalid, tags.deleted],
-                                color: 'var(--syntax-invalid)',
-                            },
-                        ]),
-                    ),
+                    syntaxHighlighting(syntax),
                     EditorView.lineWrapping,
                     EditorState.lineSeparator.of(lineBreak),
                     EditorState.phrases.of(chinesePhrases),
@@ -141,63 +98,14 @@ export function TextEditor(props: Props) {
                             current.current.onChange(update.state.sliceDoc());
                         }
                     }),
-                    EditorView.theme({
-                        '&': {
-                            height: '100%',
-                            fontSize: 'calc(var(--font-size-base) * 0.8125)',
-                            backgroundColor: 'var(--app-panel-solid)',
-                            color: 'var(--text-primary)',
-                        },
-                        '.cm-scroller': {
-                            overflow: 'auto',
-                            fontFamily: 'var(--font-code-family)',
-                            lineHeight: '1.75',
-                        },
-                        '.cm-content': { padding: '12px 0', minHeight: '100%' },
-                        '.cm-gutters': {
-                            background: 'var(--color-surface)',
-                            color: 'var(--text-muted)',
-                            borderRight: '1px solid var(--color-border-light)',
-                        },
-                        '.cm-activeLine, .cm-activeLineGutter': {
-                            backgroundColor: 'var(--color-primary-light)',
-                        },
-                        '&.cm-focused': { outline: 'none' },
-                        '.cm-cursor': {
-                            borderLeftColor: 'var(--color-primary)',
-                        },
-                        '.cm-selectionBackground': {
-                            backgroundColor:
-                                'var(--color-surface-active) !important',
-                        },
-                        '.cm-searchMatch': {
-                            backgroundColor: 'var(--color-primary-light)',
-                        },
-                        '.cm-searchMatch-selected': {
-                            backgroundColor: 'var(--color-surface-active)',
-                        },
-                        '.cm-panels': {
-                            background: 'var(--color-surface)',
-                            color: 'var(--text-primary)',
-                        },
-                        '.cm-textfield': {
-                            background: 'var(--input-bg)',
-                            border: '1px solid var(--input-border)',
-                            borderRadius: '4px',
-                        },
-                        '.cm-button': {
-                            backgroundImage: 'none',
-                            background: 'var(--input-bg)',
-                            border: '1px solid var(--input-border)',
-                            borderRadius: '4px',
-                        },
-                    }),
                 ],
             }),
         });
         view.current = instance;
+        const unsubscribe = subscribeTheme(() => instance.requestMeasure());
         initial.onView(initial.id, instance);
         return () => {
+            unsubscribe();
             initial.onView(initial.id, null);
             view.current = null;
             instance.destroy();
@@ -230,5 +138,13 @@ export function TextEditor(props: Props) {
         if (props.active) view.current?.requestMeasure();
     }, [props.active]);
 
-    return <div ref={container} className="code-editor" />;
+    const plainText = /\.txt$/i.test(props.name);
+    return (
+        <div
+            ref={container}
+            className={
+                plainText ? 'code-editor plain-text-editor' : 'code-editor'
+            }
+        />
+    );
 }

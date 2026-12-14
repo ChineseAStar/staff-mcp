@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Terminal } from '@xterm/xterm';
 import type { IDisposable } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { subscribeTheme } from '../../apps/ui/theme';
 import { bridge } from '../../file-manager/ui/bridge';
 import { TerminalSession, terminalSize } from './session';
 import { terminalPresentation } from './stream-adapter';
@@ -33,7 +34,6 @@ export function App() {
         let term = new Terminal({
             cols: 80,
             rows: 24,
-            fontSize: 13,
             lineHeight: 1.2,
             cursorBlink: true,
             scrollback: 2000,
@@ -156,15 +156,19 @@ export function App() {
         window.addEventListener('pagehide', pagehide);
         window.addEventListener('pageshow', pageshow);
 
-        const theme = () => {
+        const theme = (loadedFamily?: string) => {
             const style = getComputedStyle(document.documentElement);
             const color = (name: string, fallback: string) =>
                 style.getPropertyValue(name).trim() || fallback;
             const dark = document.documentElement.classList.contains('dark');
-            term.options.fontFamily = color(
-                '--font-code-family',
-                'ui-monospace, monospace',
-            );
+            const { fontSize, fontFamily } = getComputedStyle(container);
+            term.options.fontSize = parseFloat(fontSize);
+            // xterm caches cell metrics by option value. Invalidate a fallback
+            // measurement once the selected font has arrived, without reopening the PTY.
+            if (loadedFamily && fontFamily.includes(loadedFamily)) {
+                term.options.fontFamily = 'monospace';
+            }
+            term.options.fontFamily = fontFamily;
             term.options.theme = {
                 background: color('--bg-primary', dark ? '#101316' : '#ffffff'),
                 foreground: color(
@@ -176,11 +180,14 @@ export function App() {
                     '--bg-primary',
                     dark ? '#101316' : '#ffffff',
                 ),
-                selectionBackground: dark ? '#35578099' : '#bdd7ff99',
+                selectionBackground: color(
+                    '--color-primary-light',
+                    dark ? '#35578099' : '#bdd7ff99',
+                ),
                 black: dark ? '#394150' : '#111827',
-                red: dark ? '#ff7b86' : '#b42332',
-                green: dark ? '#91d5a5' : '#18753c',
-                yellow: dark ? '#ebcb8b' : '#8b6600',
+                red: color('--color-danger', dark ? '#ff7b86' : '#b42332'),
+                green: color('--color-success', dark ? '#91d5a5' : '#18753c'),
+                yellow: color('--color-warning', dark ? '#ebcb8b' : '#8b6600'),
                 blue: dark ? '#8ab4f8' : '#255dc4',
                 magenta: dark ? '#d0a2f7' : '#8b3eaf',
                 cyan: dark ? '#88d7df' : '#087d88',
@@ -198,11 +205,7 @@ export function App() {
         };
         const observer = new ResizeObserver(scheduleFit);
         observer.observe(container);
-        const themeObserver = new MutationObserver(theme);
-        themeObserver.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['class', 'style'],
-        });
+        const unsubscribeTheme = subscribeTheme(theme);
         theme();
         void document.fonts.ready.then(() => {
             if (disposed) return;
@@ -217,7 +220,7 @@ export function App() {
             window.removeEventListener('pagehide', pagehide);
             window.removeEventListener('pageshow', pageshow);
             observer.disconnect();
-            themeObserver.disconnect();
+            unsubscribeTheme();
             cancelAnimationFrame(frame);
             current.dispose();
             disposeSurface();

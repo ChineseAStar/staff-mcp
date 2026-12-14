@@ -5,11 +5,13 @@ import {
     useMemo,
     useRef,
     useState,
+    useSyncExternalStore,
 } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { readBaseSize, subscribeTheme } from '../../apps/ui/theme';
 import { remarkPreview } from './markdown';
 import { Icon } from './ui';
 
@@ -17,18 +19,24 @@ export function isMarkdown(name: string) {
     return /\.(md|markdown)$/i.test(name);
 }
 
-const DEFAULT_FONT_SIZE = 15;
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 24;
 
 function FontSettings({
     fontSize,
+    baseSize,
     onChange,
 }: {
     fontSize: number;
-    onChange: (size: number) => void;
+    baseSize: number;
+    onChange: (size: number | null) => void;
 }) {
     const details = useRef<HTMLDetailsElement>(null);
+    const min = Math.min(MIN_FONT_SIZE, baseSize, fontSize);
+    const max = Math.max(MAX_FONT_SIZE, baseSize, fontSize);
+    const sizes = new Set([baseSize, fontSize]);
+    for (let size = MIN_FONT_SIZE; size <= MAX_FONT_SIZE; size++)
+        sizes.add(size);
     useEffect(() => {
         const node = details.current!;
         const close = (event: KeyboardEvent) => {
@@ -65,9 +73,9 @@ function FontSettings({
                     <button
                         type="button"
                         aria-label="减小预览字号"
-                        disabled={fontSize <= MIN_FONT_SIZE}
+                        disabled={fontSize <= min}
                         onClick={() =>
-                            onChange(Math.max(MIN_FONT_SIZE, fontSize - 1))
+                            onChange(Math.max(min, Math.ceil(fontSize) - 1))
                         }
                     >
                         A−
@@ -79,21 +87,20 @@ function FontSettings({
                             onChange(Number(event.target.value))
                         }
                     >
-                        {Array.from(
-                            { length: MAX_FONT_SIZE - MIN_FONT_SIZE + 1 },
-                            (_, index) => MIN_FONT_SIZE + index,
-                        ).map((size) => (
-                            <option key={size} value={size}>
-                                {size}px
-                            </option>
-                        ))}
+                        {[...sizes]
+                            .sort((a, b) => a - b)
+                            .map((size) => (
+                                <option key={size} value={size}>
+                                    {size}px
+                                </option>
+                            ))}
                     </select>
                     <button
                         type="button"
                         aria-label="增大预览字号"
-                        disabled={fontSize >= MAX_FONT_SIZE}
+                        disabled={fontSize >= max}
                         onClick={() =>
-                            onChange(Math.min(MAX_FONT_SIZE, fontSize + 1))
+                            onChange(Math.min(max, Math.floor(fontSize) + 1))
                         }
                     >
                         A+
@@ -101,7 +108,7 @@ function FontSettings({
                     <button
                         type="button"
                         className="font-reset"
-                        onClick={() => onChange(DEFAULT_FONT_SIZE)}
+                        onClick={() => onChange(null)}
                     >
                         重置
                     </button>
@@ -126,9 +133,12 @@ export function MarkdownPreview({
     const prefix = useId();
     const panel = useRef<HTMLDivElement>(null);
     const scroll = useRef<HTMLDivElement>(null);
+    const article = useRef<HTMLElement>(null);
     const outline = useRef<HTMLDivElement>(null);
     const trigger = useRef<HTMLButtonElement>(null);
-    const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+    const baseSize = useSyncExternalStore(subscribeTheme, readBaseSize);
+    const [fontOverride, setFontOverride] = useState<number | null>(null);
+    const fontSize = fontOverride ?? baseSize;
     const [wide, setWide] = useState(false);
     const [showOutline, setShowOutline] = useState(true);
     const [popover, setPopover] = useState(false);
@@ -152,6 +162,11 @@ export function MarkdownPreview({
                         >
                             {children}
                         </span>
+                    ),
+                    table: ({ children }) => (
+                        <div className="markdown-table-scroll">
+                            <table>{children}</table>
+                        </div>
                     ),
                     img: ({ alt }) => (
                         <span className="markdown-image-placeholder">
@@ -220,6 +235,7 @@ export function MarkdownPreview({
         container.addEventListener('scroll', schedule, { passive: true });
         const observer = new ResizeObserver(schedule);
         observer.observe(container);
+        observer.observe(article.current!);
         return () => {
             container.removeEventListener('scroll', schedule);
             observer.disconnect();
@@ -298,7 +314,15 @@ export function MarkdownPreview({
             ref={panel}
             className="markdown-preview"
             aria-label="Markdown 草稿预览"
-            style={{ '--markdown-font-size': `${fontSize}px` } as CSSProperties}
+            style={
+                fontOverride === null
+                    ? undefined
+                    : ({
+                          '--markdown-font-size': `${fontOverride}px`,
+                          '--markdown-font-scale':
+                              baseSize > 0 ? fontOverride / baseSize : 1,
+                      } as CSSProperties)
+            }
         >
             {active &&
                 toolbarTarget &&
@@ -306,7 +330,8 @@ export function MarkdownPreview({
                     <>
                         <FontSettings
                             fontSize={fontSize}
-                            onChange={setFontSize}
+                            baseSize={baseSize}
+                            onChange={setFontOverride}
                         />
                         {headings.length > 0 && (
                             <button
@@ -332,7 +357,9 @@ export function MarkdownPreview({
                     toolbarTarget,
                 )}
             <div ref={scroll} className="markdown-preview-scroll" tabIndex={0}>
-                <article className="markdown-body">{document}</article>
+                <article ref={article} className="markdown-body">
+                    {document}
+                </article>
             </div>
             {outlineVisible && headings.length > 0 && (
                 <div

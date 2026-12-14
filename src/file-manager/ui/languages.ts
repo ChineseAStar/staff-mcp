@@ -23,7 +23,10 @@ export function language(name: string, size: number) {
     // Large, explicitly loaded documents stay plain text: no full syntax parse.
     if (size >= TEXT_AUTO_LIMIT) return [];
     if (/\.(json|jsonc)$/i.test(name)) return json();
-    if (/\.(md|markdown)$/i.test(name)) return markdown();
+    if (/\.(md|markdown)$/i.test(name))
+        return markdown({
+            codeLanguages: (info) => fenceLanguage(info) ?? null,
+        });
     if (/\.(html?|svg|xml)$/i.test(name)) return html();
     if (/\.(jsx?|tsx?|mjs|cjs)$/i.test(name)) {
         return javascript({

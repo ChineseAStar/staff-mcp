@@ -1,8 +1,9 @@
-import { classHighlighter, highlightTree } from '@lezer/highlight';
+import { highlightTree } from '@lezer/highlight';
 import type { ElementContent } from 'hast';
 import type { Code, Heading, PhrasingContent, Root, RootContent } from 'mdast';
 import { TEXT_AUTO_LIMIT } from '../text-limits';
 import { fenceLanguage } from './languages';
+import { syntax } from './syntax';
 
 const BLOCK_HIGHLIGHT_LIMIT = 64 * 1024;
 const encoder = new TextEncoder();
@@ -33,7 +34,7 @@ function highlightBlock(node: Code, budget: number): number {
         let position = 0;
         highlightTree(
             language.parser.parse(node.value),
-            classHighlighter,
+            syntax,
             (from, to, classes) => {
                 if (from > position) {
                     children.push({

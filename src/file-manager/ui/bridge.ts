@@ -1,3 +1,4 @@
+import { applyTheme, loadThemeFonts } from '../../apps/ui/theme';
 import type { HostDropEvent } from './host-file-drop';
 
 export interface Lifecycle {
@@ -56,69 +57,6 @@ export function errorMessage(error: unknown): string {
         return `${hint ? `${hint} ` : ''}${error.message} [${error.code}]`;
     }
     return error instanceof Error ? error.message : String(error);
-}
-
-// Theme values are accepted only on the authenticated MessagePort, never from
-// window messages. Keep this list aligned with chat-ai's semantic palette.
-const colorVariables = new Set([
-    '--background',
-    '--foreground',
-    '--color-primary',
-    '--color-primary-hover',
-    '--color-primary-light',
-    '--color-surface',
-    '--color-surface-hover',
-    '--color-surface-active',
-    '--color-border',
-    '--color-border-light',
-    '--color-overlay',
-    '--text-primary',
-    '--text-secondary',
-    '--text-tertiary',
-    '--text-muted',
-    '--text-inverse',
-    '--bg-primary',
-    '--bg-secondary',
-    '--bg-tertiary',
-    '--bg-muted',
-    '--bg-inverse',
-    '--interactive-hover',
-    '--interactive-active',
-    '--interactive-focus',
-    '--input-bg',
-    '--input-border',
-    '--input-focus-border',
-    '--app-panel-solid',
-    '--app-panel-border',
-]);
-const themeProperties = new Map([
-    ...[...colorVariables].map((name) => [name, 'color'] as const),
-    ['--font-family', 'font-family'],
-    ['--font-code-family', 'font-family'],
-    ['--font-size-base', 'font-size'],
-    ['--app-radius-control', 'border-radius'],
-]);
-
-function applyTheme(data: Record<string, unknown>) {
-    const root = document.documentElement;
-    root.classList.toggle('dark', data.dark === true);
-    root.style.colorScheme = data.dark === true ? 'dark' : 'light';
-    const variables = data.variables;
-    // A theme event is a complete snapshot; clear stale overrides on theme switch.
-    for (const name of themeProperties.keys()) root.style.removeProperty(name);
-    if (!variables || typeof variables !== 'object' || Array.isArray(variables))
-        return;
-    for (const [name, value] of Object.entries(variables)) {
-        const property = themeProperties.get(name);
-        if (
-            property &&
-            typeof value === 'string' &&
-            value.length <= 256 &&
-            CSS.supports(property, value)
-        ) {
-            root.style.setProperty(name, value);
-        }
-    }
 }
 
 const mutations = new Set([
@@ -187,7 +125,10 @@ class FileManagerBridge {
 
     private ready() {
         if (!this.port && window.parent !== window) {
-            window.parent.postMessage({ type: 'mcp-app-ready' }, '*');
+            window.parent.postMessage(
+                { type: 'mcp-app-ready', themeFonts: true },
+                '*',
+            );
         }
     }
 
@@ -227,6 +168,10 @@ class FileManagerBridge {
     private receive = (event: MessageEvent) => {
         const data = event.data;
         if (!data || typeof data !== 'object') return;
+        if (data.type === 'theme-fonts') {
+            void loadThemeFonts(data.faces);
+            return;
+        }
         if (data.type === 'theme') {
             applyTheme(data);
             return;
