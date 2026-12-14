@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.3 — 2026-12-14
+
+- Files and Terminal now share the host's light/dark palette, typography and controls. Markdown follows the reading size until manually adjusted; reset restores the current host size. Code blocks and the editor use the same syntax colors. Compatible hosts can send bundled WOFF2 data over the existing port without enabling network access. Older hosts use local fallbacks. No MCP version, permission, dependency or persistence changes.
+
 ## 2.2.2 — 2026-11-22
 
 - Prepare folder ZIPs in bounded, cancellable file-manager jobs before starting a download. The App hands the finished archive to the existing files channel without repacking or extending its lease. Ordinary file downloads and the native browser handoff are unchanged; no ZIP-specific host changes are required.
