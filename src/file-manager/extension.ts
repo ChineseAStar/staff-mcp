@@ -23,7 +23,11 @@ import {
     isModernRequest,
 } from '../extensions/protocol.js';
 import { FILE_MANAGER, readAppResource } from '../extensions/apps.js';
-import { TEXT_LIMIT, TEXT_PREVIEW_LIMIT } from './text-limits.js';
+import {
+    TEXT_AUTO_LIMIT,
+    TEXT_LIMIT,
+    TEXT_PREVIEW_LIMIT,
+} from './text-limits.js';
 import type { SkillResources } from '../skills/resources.js';
 
 const RESOURCE_LIMIT = 256 * 1024;
@@ -33,11 +37,13 @@ const pathField = z.string();
 const rootPath = { rootId: z.string().default('main'), path: pathField };
 const expected = z.string().min(1).optional();
 const archiveJob = z.object({ jobId: z.uuid() }).strict();
+const noParams = z.object({}).strict();
 const params = {
     archiveStart: z.object(rootPath).strict(),
     archiveStatus: archiveJob,
     archiveCancel: archiveJob,
-    roots: z.object({}).strict(),
+    roots: noParams,
+    initialDirectory: noParams,
     list: z
         .object({
             ...rootPath,
@@ -48,6 +54,9 @@ const params = {
         .strict(),
     stat: z
         .object({ ...rootPath, includeVersion: z.boolean().default(false) })
+        .strict(),
+    openText: z
+        .object({ ...rootPath, confirmed: z.boolean().default(false) })
         .strict(),
     readText: z
         .object({
@@ -109,6 +118,21 @@ function rpc(error: unknown) {
         code: e.code,
         ...(e.phase ? { phase: e.phase } : {}),
     });
+}
+
+function checkedTextResult<T extends { size: number }>(result: T): T {
+    // Valid UTF-8 text can still double in size when JSON-escaped.
+    // Small reads cannot reach this budget; avoid serializing them twice.
+    if (
+        result.size > 4 * 1024 * 1024 &&
+        Buffer.byteLength(JSON.stringify(result), 'utf8') >
+            TEXT_RESULT_WIRE_LIMIT
+    )
+        fail(
+            'TOO_LARGE',
+            'Escaped text exceeds the RPC response budget; download the file instead',
+        );
+    return result;
 }
 
 export function resourceUri(rootId: string, file: string): string {
@@ -495,6 +519,23 @@ export function registerFileManager(
             case 'roots':
                 parse(params.roots, input);
                 return core.roots();
+            case 'initialDirectory': {
+                parse(params.initialDirectory, input);
+                const { roots } = core.roots();
+                if (!roots.length) return { roots };
+                const { rootId } = roots[0];
+                try {
+                    const page = await core.list(rootId, '');
+                    return { roots, initialPage: { rootId, ...page } };
+                } catch (error) {
+                    // A failed first listing must not hide the other roots.
+                    const { code, message } = fileError(error);
+                    return {
+                        roots,
+                        initialPage: { rootId, error: { code, message } },
+                    };
+                }
+            }
             case 'list': {
                 const p = parse(params.list, input);
                 return core.list(p.rootId, p.path, p.cursor, p.limit);
@@ -503,25 +544,44 @@ export function registerFileManager(
                 const p = parse(params.stat, input);
                 return core.stat(p.rootId, p.path, p.includeVersion);
             }
+            case 'openText': {
+                const { rootId, path, confirmed } = parse(
+                    params.openText,
+                    input,
+                );
+                const maxBytes = confirmed
+                    ? TEXT_PREVIEW_LIMIT
+                    : TEXT_AUTO_LIMIT;
+                const metadata = async () => {
+                    const stat = await core.stat(rootId, path);
+                    if (!stat.operations.read)
+                        fail('NOT_FILE', 'Expected a regular file');
+                    return { size: stat.size, readOnly: stat.readOnly };
+                };
+                const stat = await metadata();
+                if (stat.size > maxBytes) return stat;
+                let content;
+                try {
+                    content = await core.readText(rootId, path, maxBytes);
+                } catch (error) {
+                    // The opened file may have grown after stat. Never retry the read.
+                    if (
+                        error instanceof FileError &&
+                        error.code === 'TOO_LARGE'
+                    )
+                        return metadata();
+                    throw error;
+                }
+                return checkedTextResult({
+                    ...content,
+                    readOnly: stat.readOnly,
+                });
+            }
             case 'readText': {
                 const p = parse(params.readText, input);
-                const result = await core.readText(
-                    p.rootId,
-                    p.path,
-                    p.maxBytes,
+                return checkedTextResult(
+                    await core.readText(p.rootId, p.path, p.maxBytes),
                 );
-                // Valid UTF-8 text can still double in size when JSON-escaped.
-                // Small reads cannot reach this budget; avoid serializing them twice.
-                if (
-                    result.size > 4 * 1024 * 1024 &&
-                    Buffer.byteLength(JSON.stringify(result), 'utf8') >
-                        TEXT_RESULT_WIRE_LIMIT
-                )
-                    fail(
-                        'TOO_LARGE',
-                        'Escaped text exceeds the RPC response budget; download the file instead',
-                    );
-                return result;
             }
             case 'saveText': {
                 const p = parse(params.saveText, input);

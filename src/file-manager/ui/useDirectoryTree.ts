@@ -1,16 +1,25 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import type { RefObject } from 'react';
 import { bridge, BridgeError, errorMessage } from './bridge';
 import { compareEntries, withinPath } from './tree-types';
 import type { Entry } from './tree-types';
 
-export interface DirectoryPage {
+interface Listing {
     entries: Entry[];
+    nextCursor?: string;
+}
+
+export type InitialPage = { rootId: string } & (
+    | Listing
+    | { error: { code: string; message: string } }
+);
+
+export interface DirectoryPage extends Listing {
     loaded: boolean;
     loading: boolean;
     error?: string;
     invalidCursor?: boolean;
     failedMode?: LoadMode;
-    nextCursor?: string;
 }
 
 interface PendingList {
@@ -21,7 +30,11 @@ interface PendingList {
 
 type LoadMode = 'initial' | 'more' | 'refresh';
 
-export function useDirectoryTree(rootId: string, available: boolean) {
+export function useDirectoryTree(
+    rootId: string,
+    available: boolean,
+    initialPage: RefObject<InitialPage | undefined>,
+) {
     // This root/availability lifetime owns the only directory cache. A new
     // lifetime immediately fences old callbacks, even before effects run.
     const scope = useMemo(
@@ -42,6 +55,7 @@ export function useDirectoryTree(rootId: string, available: boolean) {
         async function loadDirectory(
             path: string,
             mode: LoadMode = 'initial',
+            initial?: InitialPage,
         ): Promise<void> {
             if (
                 !available ||
@@ -88,15 +102,16 @@ export function useDirectoryTree(rootId: string, available: boolean) {
                 scope.pending.get(path) === request &&
                 !request.invalidated;
             try {
-                const result = await bridge.request<{
-                    entries: Entry[];
-                    nextCursor?: string;
-                }>('list', {
-                    rootId,
-                    path,
-                    limit: 100,
-                    ...(cursor ? { cursor } : {}),
-                });
+                if (initial && 'error' in initial)
+                    throw new BridgeError(initial.error);
+                const result =
+                    initial ??
+                    (await bridge.request<Listing>('list', {
+                        rootId,
+                        path,
+                        limit: 100,
+                        ...(cursor ? { cursor } : {}),
+                    }));
                 if (!valid()) return;
                 const entries = new Map<string, Entry>();
                 if (mode === 'more') {
@@ -142,12 +157,15 @@ export function useDirectoryTree(rootId: string, available: boolean) {
 
     useEffect(() => {
         scope.active = true;
-        void load('');
+        // Consume the startup page once, even if navigation superseded it.
+        const page = initialPage.current;
+        initialPage.current = undefined;
+        void load('', 'initial', page?.rootId === rootId ? page : undefined);
         return () => {
             scope.active = false;
             scope.locator++;
         };
-    }, [load, scope]);
+    }, [initialPage, load, scope]);
 
     const locate = useCallback(
         async (

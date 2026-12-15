@@ -1,4 +1,8 @@
-import { applyTheme, loadThemeFonts } from '../../apps/ui/theme';
+import {
+    applyTheme,
+    loadThemeFonts,
+    watchFontSlices,
+} from '../../apps/ui/theme';
 import type { HostDropEvent } from './host-file-drop';
 
 export interface Lifecycle {
@@ -75,8 +79,10 @@ const fileMethods = new Set([
     'archiveStatus',
     'archiveCancel',
     'roots',
+    'initialDirectory',
     'list',
     'stat',
+    'openText',
     'readText',
     'saveText',
     'createFile',
@@ -126,7 +132,11 @@ class FileManagerBridge {
     private ready() {
         if (!this.port && window.parent !== window) {
             window.parent.postMessage(
-                { type: 'mcp-app-ready', themeFonts: true },
+                {
+                    type: 'mcp-app-ready',
+                    themeFonts: true,
+                    themeFontSlices: true,
+                },
                 '*',
             );
         }
@@ -168,6 +178,16 @@ class FileManagerBridge {
     private receive = (event: MessageEvent) => {
         const data = event.data;
         if (!data || typeof data !== 'object') return;
+        if (data.type === 'theme-font-ranges') {
+            watchFontSlices(data.ranges, (indices) => {
+                this.port?.postMessage({
+                    type: 'theme-font-slices',
+                    revision: data.revision,
+                    indices,
+                });
+            });
+            return;
+        }
         if (data.type === 'theme-fonts') {
             void loadThemeFonts(data.faces);
             return;

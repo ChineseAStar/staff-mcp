@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import type { McpServer, ServerContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -26,6 +27,8 @@ const files = {
     bridgeVersion: 1,
     requiredExtensions: { [FILES]: 1, [DATA]: 1 },
     methods: [
+        'initialDirectory',
+        'openText',
         'roots',
         'list',
         'stat',
@@ -69,6 +72,36 @@ const terminal = {
     },
 };
 
+// Only the two bundled immutable documents are shared, never workspace data.
+async function loadDocument(name: 'file-manager' | 'terminal') {
+    const text = await fs.readFile(
+        new URL(`../${name}/ui/index.html`, import.meta.url),
+        'utf8',
+    );
+    return {
+        text,
+        resourceSha256: createHash('sha256').update(text).digest('hex'),
+    };
+}
+
+const documents = new Map<string, ReturnType<typeof loadDocument>>();
+function appDocument(name: 'file-manager' | 'terminal') {
+    let document = documents.get(name);
+    if (!document) {
+        document = loadDocument(name).catch((error) => {
+            documents.delete(name);
+            throw error;
+        });
+        documents.set(name, document);
+    }
+    return document;
+}
+
+// A missing document must not take the other App out of the catalog.
+async function resourceDigest(name: 'file-manager' | 'terminal') {
+    return (await appDocument(name).catch(() => undefined))?.resourceSha256;
+}
+
 export function registerApps(
     server: McpServer,
     requireExtension: (extension: string, ctx: ServerContext) => void,
@@ -93,6 +126,8 @@ export function registerApps(
                         ? [
                               {
                                   ...files,
+                                  resourceSha256:
+                                      await resourceDigest('file-manager'),
                                   requiredExtensions: {
                                       [FILES]: 1,
                                       [DATA]: dataVersion,
@@ -104,6 +139,8 @@ export function registerApps(
                         ? [
                               {
                                   ...terminal,
+                                  resourceSha256:
+                                      await resourceDigest('terminal'),
                                   capabilities: {
                                       streams: {
                                           ...terminal.capabilities.streams,
@@ -136,14 +173,6 @@ export async function readAppResource(
     const terminal = uri === TERMINAL_UI_URI;
     requireExtension(terminal ? STREAMS : FILES, ctx);
     if (terminal && !terminalAvailable) return undefined;
-    const text = await fs.readFile(
-        new URL(
-            terminal
-                ? '../terminal/ui/index.html'
-                : '../file-manager/ui/index.html',
-            import.meta.url,
-        ),
-        'utf8',
-    );
+    const { text } = await appDocument(terminal ? 'terminal' : 'file-manager');
     return { contents: [{ uri, mimeType: 'text/html', text }] };
 }

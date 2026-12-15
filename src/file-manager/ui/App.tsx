@@ -21,6 +21,7 @@ import {
 } from './tree-input';
 import type { HostDropEvent, HostDropLayout } from './host-file-drop';
 import { useDirectoryTree } from './useDirectoryTree';
+import type { InitialPage } from './useDirectoryTree';
 import { parentPath, withinPath } from './tree-types';
 import type { Entry } from './tree-types';
 import {
@@ -32,11 +33,7 @@ import {
 } from './transfers';
 import { formatSize, Icon, IconButton, Menu, Modal } from './ui';
 import type { IconName } from './ui';
-import {
-    TEXT_LIMIT,
-    TEXT_AUTO_LIMIT,
-    TEXT_PREVIEW_LIMIT,
-} from '../text-limits';
+import { TEXT_LIMIT, TEXT_PREVIEW_LIMIT } from '../text-limits';
 
 interface Root {
     rootId: string;
@@ -50,12 +47,10 @@ interface FileStat extends Omit<Entry, 'name'> {
     readOnly: boolean;
 }
 
-interface TextResult {
-    text: string;
-    encoding: string;
-    version: string;
-    size: number;
-}
+type OpenTextResult = { size: number; readOnly: boolean } & (
+    | { text: string; encoding: string; version: string }
+    | { text?: never }
+);
 
 interface FileTab {
     path: string;
@@ -366,7 +361,8 @@ export function App() {
         roots.some((item) => item.rootId === targetRoot && !item.readOnly);
     const dirty = tabs.some(isDirty);
     const mobilePane = tabs.length ? mobileView : 'files';
-    const tree = useDirectoryTree(rootId, available);
+    const initialPage = useRef<InitialPage>(undefined);
+    const tree = useDirectoryTree(rootId, available, initialPage);
     const treeRef = useRef(tree);
     treeRef.current = tree;
     const refresh = () => {
@@ -389,7 +385,11 @@ export function App() {
         setRootsLoading(true);
         setRootsError('');
         try {
-            const result = await bridge.request<{ roots: Root[] }>('roots');
+            // A restored selection already loads its own page in the tree.
+            const result = await bridge.request<{
+                roots: Root[];
+                initialPage?: InitialPage;
+            }>(actionContext.current.rootId ? 'roots' : 'initialDirectory');
             if (!valid()) return;
             setRoots(result.roots);
             if (
@@ -397,6 +397,7 @@ export function App() {
                     (item) => item.rootId === actionContext.current.rootId,
                 )
             ) {
+                initialPage.current = result.initialPage;
                 setRootId(result.roots[0]?.rootId ?? '');
                 setDirectory('');
                 setSelected(undefined);
@@ -412,6 +413,7 @@ export function App() {
         if (available) void loadRoots();
         return () => {
             rootsRequest.current++;
+            initialPage.current = undefined;
         };
     }, [available, loadRoots]);
 
@@ -621,7 +623,7 @@ export function App() {
         }
     };
 
-    // Metadata first: pending tabs never prepare a snapshot or read the body.
+    // An unconfirmed open can return metadata alone, never an oversized body.
     const loadText = async (tab: FileTab, confirmed = false) => {
         if (!available || loadingTabs.current.has(tab.id)) return;
         const replacingText = tab.kind === 'text';
@@ -638,41 +640,30 @@ export function App() {
         loadingTabs.current.add(tab.id);
         updateTab(tab.id, { busy: true, error: undefined });
         try {
-            const stat = await bridge.request<FileStat>('stat', {
+            const result = await bridge.request<OpenTextResult>('openText', {
                 rootId: tab.rootId,
                 path: tab.path,
+                confirmed,
             });
             if (!isCurrent()) return;
-            // Keep an existing document intact until its replacement is ready.
-            if (!replacingText)
-                updateTab(tab.id, {
-                    size: stat.size,
-                    readOnly: stat.readOnly || stat.size > TEXT_LIMIT,
-                });
-            if (
-                stat.size > TEXT_PREVIEW_LIMIT ||
-                (!confirmed && stat.size > TEXT_AUTO_LIMIT)
-            ) {
+            const readOnly = result.readOnly || result.size > TEXT_LIMIT;
+            if (result.text === undefined) {
+                // Keep an existing document intact until its replacement is ready.
                 if (replacingText)
                     throw new Error(
-                        stat.size > TEXT_PREVIEW_LIMIT
+                        result.size > TEXT_PREVIEW_LIMIT
                             ? '文件达到 5 MiB，不支持在线文本预览，请下载查看。'
                             : '文件超过自动读取上限，请确认后重新读取。',
                     );
                 updateTab(tab.id, {
                     kind: 'pending',
+                    size: result.size,
+                    readOnly,
                     preview: false,
                     conflict: false,
                 });
                 return;
             }
-            const result = await bridge.request<TextResult>('readText', {
-                rootId: tab.rootId,
-                path: tab.path,
-                // Recheck the actual opened file in core, not just the stat above.
-                maxBytes: confirmed ? TEXT_PREVIEW_LIMIT : TEXT_AUTO_LIMIT,
-            });
-            if (!isCurrent()) return;
             updateTab(tab.id, {
                 kind: 'text',
                 text: result.text,
@@ -680,7 +671,7 @@ export function App() {
                 version: result.version,
                 encoding: result.encoding,
                 size: result.size,
-                readOnly: stat.readOnly || result.size > TEXT_LIMIT,
+                readOnly,
                 conflict: false,
                 preview: replacingText
                     ? tab.preview
@@ -707,28 +698,11 @@ export function App() {
                 error instanceof BridgeError &&
                 error.code === 'TOO_LARGE'
             ) {
-                // A small file may grow after stat. Require a click, never auto-retry.
-                // An explicitly authorized read refused by the wire budget falls back to download.
+                // Even a confirmed preview can exceed the escaped wire budget.
                 updateTab(tab.id, {
-                    kind: confirmed ? 'binary' : 'pending',
-                    preview: false,
-                    conflict: false,
-                    error: confirmed ? errorMessage(error) : undefined,
+                    kind: 'binary',
+                    error: errorMessage(error),
                 });
-                try {
-                    const stat = await bridge.request<FileStat>('stat', {
-                        rootId: tab.rootId,
-                        path: tab.path,
-                    });
-                    if (isCurrent())
-                        updateTab(tab.id, {
-                            size: stat.size,
-                            readOnly: stat.readOnly || stat.size > TEXT_LIMIT,
-                        });
-                } catch (statError) {
-                    if (isCurrent())
-                        updateTab(tab.id, { error: errorMessage(statError) });
-                }
             } else {
                 updateTab(tab.id, { error: errorMessage(error) });
             }

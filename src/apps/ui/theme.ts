@@ -120,3 +120,55 @@ export async function loadThemeFonts(faces: unknown) {
     );
     if (typeof faces[0]?.family === 'string') notifyTheme(faces[0].family);
 }
+
+// Only large, segmented families need a lookup. Keep document text inside the
+// sandbox: request opaque slice indices, not characters, paths or font URLs.
+let fontObserver: MutationObserver | undefined;
+export function watchFontSlices(
+    ranges: unknown,
+    request: (indices: number[]) => void,
+) {
+    fontObserver?.disconnect();
+    if (!Array.isArray(ranges) || !ranges.length || ranges.length > 256) return;
+    const pending = new Map<number, RegExp>();
+    for (const [i, range] of ranges.entries()) {
+        if (typeof range !== 'string' || range.length > 32768) continue;
+        let pattern = '';
+        for (const [, from, to] of range.matchAll(
+            /U\+([a-f0-9]{1,6})(?:-([a-f0-9]{1,6}))?/gi,
+        )) {
+            const end = parseInt(to ?? from, 16);
+            if (end < parseInt(from, 16) || end > 0x10ffff) continue;
+            pattern += `\\u{${from}}` + (to ? `-\\u{${to}}` : '');
+        }
+        if (pattern) pending.set(i, new RegExp(`[${pattern}]`, 'u'));
+    }
+    const check = (text: string) => {
+        const indices: number[] = [];
+        for (const [index, pattern] of pending) {
+            if (!pattern.test(text)) continue;
+            pending.delete(index);
+            indices.push(index);
+        }
+        if (indices.length) request(indices);
+        if (!pending.size) fontObserver?.disconnect();
+    };
+    fontObserver = new MutationObserver((changes) => {
+        let text = '';
+        for (const change of changes) {
+            if (change.type === 'characterData')
+                text += change.target.nodeValue ?? '';
+            else
+                for (const node of change.addedNodes)
+                    text += node.textContent ?? '';
+        }
+        if (text) check(text);
+    });
+    const body = document.getElementById('root')!;
+    fontObserver.observe(body, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+    });
+    check(body.textContent ?? '');
+}
