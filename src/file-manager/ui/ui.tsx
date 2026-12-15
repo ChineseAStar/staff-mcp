@@ -3,18 +3,19 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 const paths = {
     attach: 'm8 12 7-7a4 4 0 0 1 6 6L10 22a6 6 0 0 1-8-8L13 3m-8 14 10-10a2 2 0 0 1 3 3L8 20',
-    back: 'm14 6-6 6 6 6',
+    back: 'm15 5-7 7 7 7',
+    home: 'M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9',
     down: 'm6 9 6 6 6-6',
     list: 'M4 6h.01M8 6h12M4 12h.01M8 12h12M4 18h.01M8 18h12',
     locate: 'M12 2v3m0 14v3M2 12h3m14 0h3M19 12a7 7 0 1 0-14 0 7 7 0 0 0 14 0M12 12h.01',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
-    folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z',
+    folder: 'M2 7a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z',
     file: 'M14 3H5v18h14V8Zm0 0v5h5M8 13h8M8 17h6',
     image: 'M3 3h18v18H3ZM3 17l6-6 4 4 3-3 5 5M15 7h.01',
     code: 'm8 7-5 5 5 5m8-10 5 5-5 5m-5 3 2-16',
     link: 'm10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m0 2 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0',
     refresh:
-        'M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 14-2l1 6M4 12l1 6a8 8 0 0 0 14-2',
+        'M21 4v6h-6M3 20v-6h6M4 8a9 9 0 0 1 15-2l2 4M3 14l2 4a9 9 0 0 0 15-2',
     up: 'm6 11 6-6 6 6M12 5v15',
     chevron: 'm9 5 7 7-7 7',
     plus: 'M12 4v16M4 12h16',

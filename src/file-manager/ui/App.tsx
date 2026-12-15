@@ -1597,6 +1597,12 @@ export function App() {
             job.status,
         ),
     );
+    const breadcrumbs = useRef<HTMLElement>(null);
+    useEffect(() => {
+        const bar = breadcrumbs.current;
+        if (bar) bar.scrollLeft = bar.scrollWidth;
+    }, [directory, mobilePane, treeWidth, workspaceWidth]);
+
     const parentDirectory = directory.split('/').slice(0, -1).join('/');
 
     const contextEntry =
@@ -1941,11 +1947,7 @@ export function App() {
                             disabled={!directory || !available}
                             onClick={() => navigate(parentDirectory)}
                         />
-                        {roots.length === 1 ? (
-                            <span className="root-label" title={roots[0].name}>
-                                {roots[0].name}
-                            </span>
-                        ) : (
+                        {roots.length !== 1 && (
                             <select
                                 aria-label="根目录"
                                 className="root-select"
@@ -1972,6 +1974,7 @@ export function App() {
                             </select>
                         )}
                         <nav
+                            ref={breadcrumbs}
                             className="breadcrumbs"
                             aria-label="当前位置"
                             title={`所选位置：/${directory}；右键项目操作，空白处操作根目录`}
@@ -1979,9 +1982,16 @@ export function App() {
                             <button
                                 title="返回根目录"
                                 disabled={!available}
+                                aria-current={!directory ? 'page' : undefined}
                                 onClick={() => navigate('')}
                             >
-                                /
+                                {roots.length === 1 ? (
+                                    <span title={roots[0].name}>
+                                        {roots[0].name}
+                                    </span>
+                                ) : (
+                                    <Icon name="home" />
+                                )}
                             </button>
                             {directory
                                 .split('/')
@@ -2006,8 +2016,8 @@ export function App() {
                                                 : undefined
                                         }
                                     >
-                                        {part}
-                                        {index < parts.length - 1 ? ' /' : ''}
+                                        <Icon name="chevron" size={12} />
+                                        <span>{part}</span>
                                     </button>
                                 ))}
                         </nav>
