@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.5 — 2026-12-15
+
+- Files combines the root and current path in one toolbar, keeps the current directory in view on narrow screens and refreshes the folder and navigation icons. No protocol, permission, dependency or storage changes.
+
 ## 2.2.4 — 2026-12-15
 
 - Files loads roots and the first directory page in one call and returns metadata and eligible text together. Large-file confirmation, response limits, version checks and the individual methods remain available. Files and Terminal advertise optional static HTML digests and support font slice requests on compatible hosts. No permission, dependency or data migration changes.
