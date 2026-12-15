@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.4 — 2026-12-15
+
+- Files loads roots and the first directory page in one call and returns metadata and eligible text together. Large-file confirmation, response limits, version checks and the individual methods remain available. Files and Terminal advertise optional static HTML digests and support font slice requests on compatible hosts. No permission, dependency or data migration changes.
+
 ## 2.2.3 — 2026-12-14
 
 - Files and Terminal now share the host's light/dark palette, typography and controls. Markdown follows the reading size until manually adjusted; reset restores the current host size. Code blocks and the editor use the same syntax colors. Compatible hosts can send bundled WOFF2 data over the existing port without enabling network access. Older hosts use local fallbacks. No MCP version, permission, dependency or persistence changes.
