@@ -55,6 +55,8 @@ Docker template/user-script orchestration, short managed staff commands and dark
 
 Standard stdio/Streamable HTTP tools, resources and prompts remain supported. Extensions are **all off by default**; optional discovery/data negotiation failures preserve an otherwise healthy standard MCP connection. Explicitly requesting terminal with unavailable platform/native/shell prerequisites fails startup instead of silently disabling it; files degradation is unchanged. The old reverse handshake itself is incompatible, even with extensions disabled: extension degradation cannot replace the paired reverse upgrade. There is no old-protocol compatibility mode, automatic transfer resumption or input replay after disconnect.
 
+Static App HTML is public and reusable by SHA-256, never a container for credentials or user data. Small documents keep `resources/read`. Large documents (up to 16 MiB UTF-8) advertise `resourceChunks` and require a host supporting `cc.qqxing/apps/v1/readChunk`; this does not raise the reverse message limit.
+
 This patch requires no persistent-data migration.
 
 1. Finish in-flight operations and back up your normal configuration; no data conversion is needed.

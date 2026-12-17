@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import type { McpServer, ServerContext } from '@modelcontextprotocol/server';
@@ -16,6 +17,24 @@ import {
 export const FILE_UI_URI = 'ui://staff-file-manager/v1/index.html';
 export const TERMINAL_UI_URI = 'ui://staff-mcp/terminal';
 export const FILE_MANAGER = 'cc.qqxing/file-manager';
+
+const APP_HTML_LIMIT = 16 * 1024 * 1024;
+// Reserve space for the resources/read envelope in a 4 MiB reverse POST.
+const APP_TEXT_WIRE_LIMIT = 4 * 1024 * 1024 - 64 * 1024;
+const readChunkParams = z
+    .object({
+        uri: z.string(),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/),
+        offset: z.number().int().nonnegative(),
+        length: z
+            .number()
+            .int()
+            .min(1)
+            .max(384 * 1024),
+    })
+    .strict();
+
+type RequireExtension = (extension: string, ctx: ServerContext) => void;
 
 const files = {
     id: 'files',
@@ -74,13 +93,26 @@ const terminal = {
 
 // Only the two bundled immutable documents are shared, never workspace data.
 async function loadDocument(name: 'file-manager' | 'terminal') {
-    const text = await fs.readFile(
+    const bytes = await fs.readFile(
         new URL(`../${name}/ui/index.html`, import.meta.url),
-        'utf8',
     );
+    if (bytes.length > APP_HTML_LIMIT)
+        extensionError('TOO_LARGE', 'App HTML exceeds 16 MiB');
+    if (!isUtf8(bytes))
+        extensionError('INVALID_UTF8', 'App HTML must be UTF-8');
+
+    const resourceSha256 = createHash('sha256').update(bytes).digest('hex');
+    if (bytes.length <= APP_TEXT_WIRE_LIMIT) {
+        const text = bytes.toString('utf8');
+        if (Buffer.byteLength(JSON.stringify(text)) <= APP_TEXT_WIRE_LIMIT)
+            return { metadata: { resourceSha256 }, text };
+    }
     return {
-        text,
-        resourceSha256: createHash('sha256').update(text).digest('hex'),
+        metadata: {
+            resourceSha256,
+            resourceChunks: { version: 1, bytes: bytes.length },
+        },
+        bytes,
     };
 }
 
@@ -98,26 +130,30 @@ function appDocument(name: 'file-manager' | 'terminal') {
 }
 
 // A missing document must not take the other App out of the catalog.
-async function resourceDigest(name: 'file-manager' | 'terminal') {
-    return (await appDocument(name).catch(() => undefined))?.resourceSha256;
+async function resourceMetadata(name: 'file-manager' | 'terminal') {
+    return (await appDocument(name).catch(() => undefined))?.metadata;
 }
 
 export function registerApps(
     server: McpServer,
-    requireExtension: (extension: string, ctx: ServerContext) => void,
+    requireExtension: RequireExtension,
     terminalAvailable: () => boolean,
     negotiated: (extension: string, ctx: ServerContext) => boolean,
     dataVersion = 1,
 ) {
+    function checkConnection(ctx: ServerContext) {
+        if (ctx.mcpReq.signal.aborted)
+            extensionError(
+                'STALE_CONNECTION',
+                'Apps request connection closed',
+            );
+    }
+
     server.server.setRequestHandler(
         `${APPS}/v1/list`,
         { params: z.unknown().optional() },
         async (input, ctx) => {
-            if (ctx.mcpReq.signal.aborted)
-                extensionError(
-                    'STALE_CONNECTION',
-                    'Apps request connection closed',
-                );
+            checkConnection(ctx);
             parse(z.object({}).strict(), input);
             requireExtension(APPS, ctx);
             return {
@@ -126,8 +162,7 @@ export function registerApps(
                         ? [
                               {
                                   ...files,
-                                  resourceSha256:
-                                      await resourceDigest('file-manager'),
+                                  ...(await resourceMetadata('file-manager')),
                                   requiredExtensions: {
                                       [FILES]: 1,
                                       [DATA]: dataVersion,
@@ -139,8 +174,7 @@ export function registerApps(
                         ? [
                               {
                                   ...terminal,
-                                  resourceSha256:
-                                      await resourceDigest('terminal'),
+                                  ...(await resourceMetadata('terminal')),
                                   capabilities: {
                                       streams: {
                                           ...terminal.capabilities.streams,
@@ -160,11 +194,48 @@ export function registerApps(
             };
         },
     );
+    server.server.setRequestHandler(
+        `${APPS}/v1/readChunk`,
+        { params: z.unknown().optional() },
+        async (input, ctx) => {
+            checkConnection(ctx);
+            const { uri, sha256, offset, length } = parse(
+                readChunkParams,
+                input,
+            );
+            const document = await authorizedDocument(
+                uri,
+                requireExtension,
+                terminalAvailable(),
+                ctx,
+            );
+            if (!document?.bytes)
+                extensionError(
+                    'CAPABILITY_UNAVAILABLE',
+                    'App resource is not available for chunked reads',
+                );
+            if (sha256 !== document.metadata.resourceSha256)
+                extensionError('HASH_MISMATCH', 'App resource digest differs');
+            if (offset + length > document.bytes.length)
+                extensionError(
+                    'INVALID_RANGE',
+                    'Chunk exceeds App resource size',
+                );
+            return {
+                offset,
+                data: document.bytes.toString(
+                    'base64',
+                    offset,
+                    offset + length,
+                ),
+            };
+        },
+    );
 }
 
-export async function readAppResource(
+async function authorizedDocument(
     uri: string,
-    requireExtension: (extension: string, ctx: ServerContext) => void,
+    requireExtension: RequireExtension,
     terminalAvailable: boolean,
     ctx: ServerContext,
 ) {
@@ -173,6 +244,26 @@ export async function readAppResource(
     const terminal = uri === TERMINAL_UI_URI;
     requireExtension(terminal ? STREAMS : FILES, ctx);
     if (terminal && !terminalAvailable) return undefined;
-    const { text } = await appDocument(terminal ? 'terminal' : 'file-manager');
-    return { contents: [{ uri, mimeType: 'text/html', text }] };
+    return appDocument(terminal ? 'terminal' : 'file-manager');
+}
+
+export async function readAppResource(
+    uri: string,
+    requireExtension: RequireExtension,
+    terminalAvailable: boolean,
+    ctx: ServerContext,
+) {
+    const document = await authorizedDocument(
+        uri,
+        requireExtension,
+        terminalAvailable,
+        ctx,
+    );
+    if (!document) return undefined;
+    if (document.bytes)
+        extensionError(
+            'TOO_LARGE',
+            `App resource requires ${APPS}/v1/readChunk`,
+        );
+    return { contents: [{ uri, mimeType: 'text/html', text: document.text }] };
 }

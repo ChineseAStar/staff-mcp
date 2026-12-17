@@ -55,6 +55,8 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 
 标准 stdio/Streamable HTTP 的工具、资源和提示词继续保留。扩展**默认全关**；可选发现或 data 协商失败仍保留健康的标准 MCP 连接。显式请求 terminal 但平台/native/shell 前提不可用时启动失败，不再静默禁用；files 原降级行为不变。旧 reverse 握手本身不兼容，即使关闭所有扩展也不能解决，必须配套升级两端；不提供旧协议兼容模式，也不在断线后自动续传或重放输入。
 
+静态 App HTML 按 SHA-256 公开复用，不得包含凭据或用户数据。小文档沿用 `resources/read`；大文档（UTF-8 最多 16 MiB）声明 `resourceChunks`，需要宿主支持 `cc.qqxing/apps/v1/readChunk`，不放宽 reverse 消息上限。
+
 本补丁不要求持久化数据迁移。
 
 1. 结束在途操作，备份正常配置；无需转换数据。
