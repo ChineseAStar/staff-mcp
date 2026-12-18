@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.6 — 2026-12-18
+
+- `read_file` now identifies PNG, JPEG, GIF and WebP by signature. Files with supported image extensions but unrecognized headers (such as HTML error pages or text-prefixed screenshots) return a tool error instead of an image. Full decoding remains a host responsibility. No protocol, permission, dependency or storage changes.
+
 ## 2.2.5 — 2026-12-15
 
 - Files combines the root and current path in one toolbar, keeps the current directory in view on narrow screens and refreshes the folder and navigation icons. No protocol, permission, dependency or storage changes.

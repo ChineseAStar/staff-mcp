@@ -8,9 +8,9 @@
 
 ---
 
-## SDK／协议兼容范围 — 2.2.5
+## SDK／协议兼容范围 — 2.2.6
 
-staff-mcp 2.2.5（2026-12-15）沿用拆包后的 MCP SDK 2：`client`、`server`、`core` 固定 2.4.0，`node` 固定 2.1.2。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
+staff-mcp 2.2.6（2026-12-18）沿用拆包后的 MCP SDK 2：`client`、`server`、`core` 固定 2.4.0，`node` 固定 2.1.2。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
 
 - stdio、reverse 和 direct HTTP 通过官方 SDK 接受 legacy 与现代 `2026-07-28` 客户端。legacy HTTP 保留原鉴权会话；现代 HTTP 每请求调用 server factory，不使用 `Mcp-Session-Id`、共用 MCP server 或暗藏会话 header。普通工具仍共享原进程状态并保留原权限；逐请求 facade 不是独立 OS／用户沙箱。
 - 现代 HTTP 通过公开 **DATA2 业务绑定**保留 Files／Terminal Apps：服务端签发 control 凭据，90 秒租约，files／PTY／data 状态各自归属确切 owner。APPS／FILES／STREAMS 仍为 v1；stdio／reverse（两种协议）及 legacy HTTP 仍为 DATA1。DATA2 需宿主与 staff 配套升级，使用下文配套 chat-ai 版本，并显式更新其内置 staff 依赖。
@@ -20,6 +20,8 @@ staff-mcp 2.2.5（2026-12-15）沿用拆包后的 MCP SDK 2：`client`、`server
 - 完整分页保护、公开 SDK API 的逐次输出校验、文件 commit/status、取消、原文件／PTY 租约与不重放规则保留；DATA2 另有独立业务绑定租约。Skills 标准发布使用官方 SDK 的 Beta 扩展，旧 `skill`、`read_skill_file` 和 prompts 继续兼容。配套宿主在首次模型请求前提供已授权技能的名称、描述和来源，再通过两个只读平台工具按需加载。
 
 ## 兼容性与配套升级
+
+**2.2.6 版本：** `read_file` 按文件头识别 PNG、JPEG、GIF 和 WebP。使用这些图片扩展名但文件头无法识别时，工具返回错误，不再将无效内容当作图片发送。文件头检查不代替宿主端的解码校验。
 
 **2.2.5 版本：** 文件应用将根目录和当前路径合为一行，调整目录图标和选中样式。文件操作、权限和协议不变。
 
@@ -58,7 +60,7 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 本补丁不要求持久化数据迁移。
 
 1. 结束在途操作，备份正常配置；无需转换数据。
-2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.2.5，并协调 reverse 连接的停机窗口。
+2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.2.6，并协调 reverse 连接的停机窗口。
 3. 重新连接 MCP、重新打开 App，仅显式启用需要的扩展。
 
 发布摘要见 [CHANGELOG](CHANGELOG.md)。
@@ -69,10 +71,10 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 
 当前源码支持 Linux PTY 与 Windows 原生 ConPTY，仍须通过原生加载和可执行 shell 检查。Windows **build >= 18309** 是必要而非充分条件。Windows Docker Desktop 经验证的本地 Linux 容器 daemon 可启用 files/terminal，不再仅按 launcher OS 判断。**Windows arm64 与 macOS 未实机验证，不承诺 musl/Alpine terminal 支持。** 路径转换或附带 N-API 预编译产物不等于平台支持承诺。
 
-2.2.5 在 npm 可用后，使用明确版本运行 staff-mcp：
+2.2.6 在 npm 可用后，使用明确版本运行 staff-mcp：
 
 ```bash
-npx --yes staff-mcp@2.2.5 --working-dir /path/to/your/project
+npx --yes staff-mcp@2.2.6 --working-dir /path/to/your/project
 ```
 
 从源码 checkout 使用时，先安装依赖并构建，再使用以下示例中的绝对入口：
@@ -190,7 +192,7 @@ Reverse GET `<base>/sse`，携带 `Authorization: Bearer <token>` 与 `X-MCP-Ser
 
 ## 🛠️ 核心能力
 
-以下描述 staff-mcp 2.2.5；扩展仍须显式启用，npm 发布不会自动升级宿主或运行端点。
+以下描述 staff-mcp 2.2.6；扩展仍须显式启用，npm 发布不会自动升级宿主或运行端点。
 
 扩展**默认全关**。通过 `--extensions files`、`--extensions terminal` 或 `--extensions files,terminal` 启用；apps/data 依赖及 terminal 对 streams v1 的声明自动计算，无需单独选择。禁用能力不声明对应 manifest 条目、不注册对应 UI Resource 或业务 handler；全关时无扩展 manifest、应用数据 listener/session，普通 MCP 工具和非 UI Resources 保留。HTTP 模式仍监听原 MCP 服务。
 
@@ -371,14 +373,14 @@ files-v1 跨 MCP 中转与文件应用上传不再设置 100 MiB 单文件硬限
 ## 发版流程
 
 1. 在临时开发分支完成改动、补齐 CHANGELOG 发布日期，确认 `package.json`、`package-lock.json` 顶层及 `packages[""].version` 都是本次目标版本，提交并推送该分支。
-2. 运行以下 **Bash** 检查流程。示例为 2.2.5（标签 `v2.2.5`）；先核对 `VERSION`、发布分支 `RELEASE_BRANCH` 与实现提交 `TARGET`，并确认已审阅的分支头包含发布文档与版本变更。`TARGET` 是已存在且可核对的 文件应用工具栏实现提交，不是待创建的发版提交。该版本发布后不可原样重跑。任何一步失败都应先排查，不要跳过检查继续打标签。
+2. 运行以下 **Bash** 检查流程。示例为 2.2.6（标签 `v2.2.6`）；先核对 `VERSION`、发布分支 `RELEASE_BRANCH` 与实现提交 `TARGET`，并确认已审阅的分支头包含发布文档与版本变更。`TARGET` 是已存在且可核对的图片文件头校验实现提交，不是待创建的发版提交。该版本发布后不可原样重跑。任何一步失败都应先排查，不要跳过检查继续打标签。
 
 ```bash
 (
 set -euo pipefail
-VERSION=2.2.5
-RELEASE_BRANCH=tmp/apps-toolbar-ui
-TARGET=a6b4d189dde1f93e3fbdaa9b53fe75bcc86d8ece
+VERSION=2.2.6
+RELEASE_BRANCH=tmp/tool-image-validation
+TARGET=5ad632399fd018fc1305b608492624cb2c63c48d
 
 git fetch origin --tags
 git cat-file -e "$TARGET^{commit}"
@@ -430,7 +432,7 @@ git push origin "refs/tags/v$VERSION"
 
 标签触发 `.github/workflows/publish.yml` 的 **Publish to npm**。工作流使用 Node 24、OIDC trusted publishing 和 `npm publish --provenance --access public`；npm 包设置中的 trusted publisher 必须对应仓库和 `publish.yml` 工作流文件。发布任务会验证标签对应提交已包含于远端 `master`，并校验标签与三处版本一致；上面的实现提交和发布分支祖先检查是打标签前的本地检查，不是新增的 CI 关卡。仅 push/合并 `master` 不会发布 npm。禁止从未合入的开发分支发版、移动已发布标签或重用已发布版本。
 
-Actions 成功后，用 `npm view staff-mcp@2.2.5 version` 核对确切版本，再按原安装方式更新（如 `npm install -g staff-mcp@2.2.5` 或 `npx -y staff-mcp@2.2.5 ...`），并重启各 MCP 进程；已运行进程和已打开的 App 不会自动替换。版本号、标签、发布分支与实现提交示例需随每次后续发布更新。
+Actions 成功后，用 `npm view staff-mcp@2.2.6 version` 核对确切版本，再按原安装方式更新（如 `npm install -g staff-mcp@2.2.6` 或 `npx -y staff-mcp@2.2.6 ...`），并重启各 MCP 进程；已运行进程和已打开的 App 不会自动替换。版本号、标签、发布分支与实现提交示例需随每次后续发布更新。
 
 ## 📄 License
 
