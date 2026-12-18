@@ -43,39 +43,24 @@ export const IMAGE_SIZE_LIMIT = 10 * 1024 * 1024;
 /** Number of leading bytes to read for magic-byte sniffing and binary detection. */
 export const FILE_SNIFF_SIZE = 4096;
 
-/** MIME types that are returned as image content blocks (not including SVG). */
-export const SUPPORTED_IMAGE_MIMES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-]);
-
-/** Fallback: extension → MIME type mapping (used when sniffing fails, e.g. for SVG). */
-export const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".bmp": "image/bmp",
-  ".tiff": "image/tiff",
-  ".ico": "image/x-icon",
-};
+/** A supported extension requires an image signature; it is never proof of the format. */
+export const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 /**
  * Sniff the MIME type of a file from its leading bytes (magic bytes).
  * Returns null if the bytes don't match any known image signature.
  */
 export function sniffImageMime(bytes: Uint8Array): string | null {
-  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+  if ([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((byte, i) => bytes[i] === byte)) {
     return "image/png";
   }
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return "image/jpeg";
   }
-  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+  if (
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
     return "image/gif";
   }
   // WebP: RIFF....WEBP

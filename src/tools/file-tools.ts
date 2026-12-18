@@ -7,7 +7,7 @@ import { createReadStream } from "fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { SecurityManager } from "../security.js";
-import { CHARACTER_LIMIT, SEARCH_MAX_COLUMNS, SEARCH_MAX_MATCHES, SEARCH_EXEC_MAX_BUFFER, IMAGE_SIZE_LIMIT, FILE_SNIFF_SIZE, SUPPORTED_IMAGE_MIMES, IMAGE_MIME_BY_EXTENSION, sniffImageMime, isBinaryFile } from "../constants.js";
+import { CHARACTER_LIMIT, SEARCH_MAX_COLUMNS, SEARCH_MAX_MATCHES, SEARCH_EXEC_MAX_BUFFER, IMAGE_SIZE_LIMIT, FILE_SNIFF_SIZE, IMAGE_EXTENSIONS, sniffImageMime, isBinaryFile } from "../constants.js";
 import { ensureRipgrep } from "../utils/tool-utils.js";
 import { enqueueFileWrite, atomicWriteFile } from "../utils/file-write-queue.js";
 
@@ -67,30 +67,21 @@ export function registerFileTools(server: McpServer, security: SecurityManager, 
       try {
         const validatedPath = await validateRead(filePath);
 
-        // --- Image detection: magic-byte sniff + extension fallback ---
+        // Only the bytes can identify an image. A misleading extension must not
+        // turn a download error page into either an image or a text result.
         const ext = path.extname(validatedPath).toLowerCase();
-        const extMime = IMAGE_MIME_BY_EXTENSION[ext];
-
-        // Read first few bytes for magic-byte sniffing + binary detection
-        let sniffedMime: string | null = null;
-        let fileStat = await fs.stat(validatedPath);
-        let sampleBytes: Uint8Array = new Uint8Array(0);
-
-        if (fileStat.size > 0) {
-          const fd = await fs.open(validatedPath, "r");
-          const sample = Buffer.alloc(FILE_SNIFF_SIZE);
+        const fileStat = await fs.stat(validatedPath);
+        const sample = Buffer.alloc(FILE_SNIFF_SIZE);
+        const fd = await fs.open(validatedPath, "r");
+        let sampleBytes: Buffer;
+        try {
           const { bytesRead } = await fd.read(sample, 0, FILE_SNIFF_SIZE, 0);
+          sampleBytes = sample.subarray(0, bytesRead);
+        } finally {
           await fd.close();
-          if (bytesRead > 0) {
-            sampleBytes = sample.subarray(0, bytesRead);
-            sniffedMime = sniffImageMime(sampleBytes);
-          }
         }
 
-        const mime = sniffedMime || extMime || null;
-        const isImage = mime !== null && SUPPORTED_IMAGE_MIMES.has(mime);
-
-        if (isImage) {
+        if (sniffImageMime(sampleBytes) || IMAGE_EXTENSIONS.has(ext)) {
           // --- Image path: return as ImageContent, ignore startLine/endLine ---
           if (fileStat.size > IMAGE_SIZE_LIMIT) {
             return {
@@ -100,6 +91,15 @@ export function registerFileTools(server: McpServer, security: SecurityManager, 
           }
 
           const imageBuffer = await fs.readFile(validatedPath);
+          // Validate the actual returned bytes, not just the earlier sample.
+          const mime = sniffImageMime(imageBuffer);
+          if (imageBuffer.length > IMAGE_SIZE_LIMIT) throw new Error("Image grew beyond the size limit during read.");
+          if (!mime) {
+            return {
+              content: [{ type: "text", text: `Error: Invalid image header: ${filePath}. Check the file content or obtain a new image.` }],
+              isError: true,
+            };
+          }
           const base64Data = imageBuffer.toString("base64");
 
           return {
@@ -111,7 +111,7 @@ export function registerFileTools(server: McpServer, security: SecurityManager, 
               },
               {
                 type: "text" as const,
-                text: `Image file: ${filePath} (${fileStat.size} bytes, ${mime})`,
+                text: `Image file: ${filePath} (${imageBuffer.length} bytes, ${mime})`,
               },
             ],
           };
