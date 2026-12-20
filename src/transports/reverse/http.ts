@@ -1,7 +1,7 @@
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 import type { Dispatcher } from 'undici';
 import { checkServerIdentity } from 'node:tls';
-import { selectProxyForOrigin } from '../utils/proxy.js';
+import { selectProxyForOrigin } from '../../utils/proxy.js';
 
 export function validateReverseUrl(value: string): URL {
     const url = new URL(value);

@@ -1,17 +1,17 @@
-import type { ServerFactory } from '../server.js';
-import { serveConnection } from './serveConnection.js';
+import type { ServerFactory } from '../../server.js';
+import { serveConnection } from '../serveConnection.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { configureExtensionData } from '../extensions/runtime.js';
-import { HttpDataSession } from '../data/HttpDataSession.js';
-import { ReverseSseTransport } from '../reverse/SseTransport.js';
+import { configureExtensionData } from '../../extensions/runtime.js';
+import { HttpDataSession } from '../../data/HttpDataSession.js';
+import { ReverseSseTransport } from './SseTransport.js';
 import {
     createReverseHttp,
     reverseProxyUrl,
     validateReverseUrl,
-} from '../reverse/http.js';
+} from './http.js';
 
-export { reverseProxyUrl, validateReverseUrl } from '../reverse/http.js';
+export { reverseProxyUrl, validateReverseUrl } from './http.js';
 
 export interface ReverseServerOptions {
     proxy?: string;

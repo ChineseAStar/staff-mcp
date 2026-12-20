@@ -1,5 +1,5 @@
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
-import { livenessRequest } from '../transports/liveness.js';
+import { livenessRequest } from '../liveness.js';
 import type { Transport, JSONRPCMessage } from '@modelcontextprotocol/server';
 
 const MESSAGE_LIMIT = 4 * 1024 * 1024;

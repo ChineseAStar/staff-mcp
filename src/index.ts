@@ -15,7 +15,7 @@ import {
     startStdioServer,
 } from './transports/stdio.js';
 import { getHttpAuthToken, startHttpServer } from './transports/http.js';
-import { startReverseServer } from './transports/reverse.js';
+import { startReverseServer } from './transports/reverse/index.js';
 import {
     ensureStaffDirs,
     STAFF_TOOLS_DIR,
