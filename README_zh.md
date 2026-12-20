@@ -8,11 +8,11 @@
 
 ---
 
-## SDK／协议兼容范围 — 2.2.6
+## SDK／协议兼容范围 — 当前源码（未发布）
 
-staff-mcp 2.2.6（2026-12-18）沿用拆包后的 MCP SDK 2：`client`、`server`、`core` 固定 2.4.0，`node` 固定 2.1.2。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
+当前源码使用 MCP SDK 2：`client`、`server`、`core` 固定 2.6.0，`node` 固定 2.1.2。下述新命令接口不属于已发布的 2.2.6。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
 
-- stdio、reverse 和 direct HTTP 通过官方 SDK 接受 legacy 与现代 `2026-07-28` 客户端。legacy HTTP 保留原鉴权会话；现代 HTTP 每请求调用 server factory，不使用 `Mcp-Session-Id`、共用 MCP server 或暗藏会话 header。普通工具仍共享原进程状态并保留原权限；逐请求 facade 不是独立 OS／用户沙箱。
+- stdio、reverse 和 direct HTTP 通过官方 SDK 接受 legacy 与现代 `2026-07-28` 客户端。legacy HTTP 保留原鉴权会话；现代 HTTP 每请求调用 server factory，不使用 `Mcp-Session-Id`、共用 MCP server 或暗藏会话 header。命令按下文的授权范围隔离；逐请求 facade 不是独立 OS／用户沙箱。
 - 现代 HTTP 通过公开 **DATA2 业务绑定**保留 Files／Terminal Apps：服务端签发 control 凭据，90 秒租约，files／PTY／data 状态各自归属确切 owner。APPS／FILES／STREAMS 仍为 v1；stdio／reverse（两种协议）及 legacy HTTP 仍为 DATA1。DATA2 需宿主与 staff 配套升级，使用下文配套 chat-ai 版本，并显式更新其内置 staff 依赖。
 - 现代资源订阅保留 canonical URI、root／private／symlink 准入及目录后代失效通知。薄 transport 适配只观察已确认 URI 兴趣，SDK 仍负责过滤、ACK、订阅 ID 与取消。HTTP 兴趣随响应流释放，端点只有一份事件源，避免并发请求重复通知。
 - 内嵌 MCP 客户端在原进程上协商新旧协议，不为短生命周期探测再次启动未知命令。对端因发现请求退出时，本次启动失败，不自动重启。
@@ -310,7 +310,20 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 它会自动帮你下载、配置并热更新技能文件，全程不需要你动手。
 
 ### 4. 增强的终端与代码智能
-- **统一命令执行**：所有命令（快速命令、构建、开发服务器）统一走 `execute_command` 入口。命令超过等待窗口（默认 10s）不会被杀死，而是转入后台并返回任务 ID 和近期输出；随后用 `manage_background_task` 跟进（`logs` 支持 `wait` 阻塞等待新输出或退出、`stop` 终止整个进程组、`list` 列出全部）。自动检测并在支持的环境中升级为 `/bin/bash`，完美支持复杂管道命令。
+
+四个原生命令工具的定义均带 `_meta["cc.qqxing/commands"] = 1`，便于宿主聚合；该标记不授予权限。升级后请重新发现工具，把原 `timeout` 改为 `waitMs`，原后台管理操作改用以下独立工具。无需支持 Tasks 即可使用全部四个工具。
+
+| 工具 | 行为 |
+| --- | --- |
+| `execute_command(command, cwd?, waitMs?)` | 只启动一次。默认等待 10000 ms，最多 1800000 ms；0 立即后台。等待结束不杀进程。工作目录和 shell 初始化规则不变。 |
+| `read_command(taskId, waitMs?, until?, cursor?, tail?)` | 默认 `waitMs:0` 立即读取，供宿主轮询。正值按 `until:"output"`（默认，新输出或结束）或 `"exit"` 等待。用上次 `nextCursor` 增量读取，省略则取当前日志；`tail` 只保留最后 N 行。 |
+| `stop_command(taskId)` | 幂等停止进程组。POSIX 先发 TERM，必要时升级为 KILL；Windows 使用 `taskkill /T /F`。结束后仍可读日志。 |
+| `list_commands(status?)` | 默认 `all`；`running` 包含正在停止的命令，`finished` 仅列终态。返回 `{commands:[{taskId,status,command,elapsedMs}]}`。 |
+
+现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 150 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId,status,exitCode,signal,elapsedMs,output,nextCursor,truncated}`，状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。每个范围保留最近 20 条结束记录，不持久化。
+
+stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组。现代 HTTP 按监听器和已验证身份跨请求共享，不依赖 DATA2、会话头或客户端自报身份；当前共享 token 对应一个身份，未鉴权时所有调用者共享公共范围。需要用户隔离时请使用独立端点和 OS 权限。取消等待或丢失响应不代表进程未启动；先列出并读取命令，不要重新执行。每次新的执行请求都可能产生新的副作用。
+
 - **LSP 深度集成**：支持提取符号 (Symbols)、获取诊断信息 (Diagnostics)、跳转定义 (Definition) 和查找引用 (References)，大幅提升 AI 理解 TypeScript/Python 等代码的能力。
   - TypeScript/JavaScript LSP 会在 staff-mcp 工具目录保留 TypeScript 5.9.3 作为兼容回退；工作区 TypeScript 可用时仍优先使用，TypeScript 7 暂无 tsserver API 时会自动回退。
 - **文件路径边界**：文件操作校验配置 roots 和受保护路径。这不是 Shell/optional PTY 的 OS 沙盒；强隔离需另行配置 OS/容器权限。

@@ -8,11 +8,11 @@ It provides secure file management, shell execution, LSP-powered code intelligen
 
 ---
 
-## SDK and protocol compatibility — 2.2.6
+## SDK and protocol compatibility — current source (unreleased)
 
-staff-mcp 2.2.6 (2026-12-18) retains the split MCP SDK 2 packages (`client`, `server`, `core` 2.4.0 and `node` 2.1.2). The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
+Current source uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The new command interface below is not part of the 2.2.6 release. The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
 
-- Stdio, reverse and direct HTTP accept legacy clients and modern `2026-07-28` clients through the official SDK. Legacy HTTP keeps its existing authenticated sessions. Modern HTTP calls the server factory for each request, without `Mcp-Session-Id`, a pooled MCP server or a hidden session header. Ordinary tools retain their shared process state and existing permissions; request facades are not separate OS/user sandboxes.
+- Stdio, reverse and direct HTTP accept legacy clients and modern `2026-07-28` clients through the official SDK. Legacy HTTP keeps its existing authenticated sessions. Modern HTTP calls the server factory for each request, without `Mcp-Session-Id`, a pooled MCP server or a hidden session header. Commands have the authorization scopes described below; request facades are not separate OS/user sandboxes.
 - Files/Terminal Apps remain available on modern HTTP through the public **DATA2 business binding** contract: a server-minted control capability, a 90-second lease, and independently owned files/PTY/data state. APPS/FILES/STREAMS stay at version 1. Stdio/reverse (both eras) and legacy HTTP keep DATA1. Upgrade the host and staff together for DATA2; use the paired chat-ai version below and explicitly update its bundled staff dependency.
 - Modern resource subscriptions retain canonical URI/root/private/symlink admission and directory-descendant invalidation. A thin public transport adapter observes acknowledged URI interests; the SDK still owns filtering, acknowledgements, subscription IDs and cancellation. HTTP interests live only as long as their response streams, with one endpoint event source to avoid duplicate notifications.
 - Nested MCP clients negotiate with new and old servers in the original process. An unknown startup command is not launched again for a disposable protocol probe; a peer that exits on discovery fails startup rather than being respawned automatically.
@@ -315,7 +315,20 @@ Out of the box, the AI assistant knows how to manage its own skills! You can sim
 It will securely download, configure, and reload the skill without you lifting a finger.
 
 ### 4. Advanced Shell & Code Intelligence
-- **Unified Shell Execution**: A single `execute_command` entry point for everything — quick commands, builds, and dev servers. If a command outlives its wait window (default 10s), it is NOT killed: it moves to the background and returns a task ID with its recent output. Follow up via `manage_background_task` (`logs` with optional blocking `wait`, `stop` kills the whole process group, `list`). Auto-detects and upgrades to `/bin/bash` if available, supporting complex pipelines.
+
+Each of the four native command tools carries `_meta["cc.qqxing/commands"] = 1` for host aggregation, not authorization. Rediscover tools after upgrading: replace `timeout` with `waitMs` and use the separate follow-up tools below. Clients without Tasks can use all four tools.
+
+| Tool | Behavior |
+| --- | --- |
+| `execute_command(command, cwd?, waitMs?)` | Launch once. Default 10000 ms, maximum 1800000 ms; 0 backgrounds immediately. The wait limit never kills the process. Starting directory and shell initialization rules are unchanged. |
+| `read_command(taskId, waitMs?, until?, cursor?, tail?)` | Poll immediately by default (`waitMs:0`). Positive waits end on new output or completion (`until:"output"`, default) or only on completion (`"exit"`). Supply the previous `nextCursor` for incremental output, omit for a snapshot. `tail` selects the last N lines. |
+| `stop_command(taskId)` | Idempotently stop the process group (TERM, then KILL if needed on POSIX; `taskkill /T /F` on Windows). Logs remain readable. |
+| `list_commands(status?)` | Default `all`; `running` includes stopping, `finished` selects terminal commands. Returns `{commands:[{taskId,status,command,elapsedMs}]}`. |
+
+Modern calls declaring `io.modelcontextprotocol/tasks` on that request wait at most 150 ms on launch, never longer than `waitMs`. Unfinished commands return the SDK `resultType:"task"` handle. Its **same `taskId`** works with the read/stop tools and `tasks/get` or `tasks/cancel`. Other calls, including legacy clients, wait the full requested window and get a running snapshot on timeout. Ordinary results include text and `structuredContent`. A snapshot contains `{taskId,status,exitCode,signal,elapsedMs,output,nextCursor,truncated}`; statuses are `running | stopping | exited | stopped | spawn_failed`. Nonzero exits and spawn failures are execution tool errors, not protocol failures. Cursors belong to one command. Log eviction, tail selection and result size limits set `truncated:true` when output is omitted. The latest 20 finished commands per scope remain in memory only.
+
+Stdio, reverse and legacy HTTP isolate commands by connection and clean up process groups on close. Modern HTTP shares commands across requests by listener and verified identity, independent of DATA2, session headers or client claims. The current shared bearer is one identity; without authentication everyone shares the public scope. Use separate endpoints and OS permissions for user isolation. A cancelled wait or lost response does not imply non-execution. List and read first, never replay: a new execution request may repeat side effects.
+
 - **LSP Integration**: Extract symbols, get diagnostics, go to definitions, and find references for TypeScript, Python, and more.
   - TypeScript/JavaScript LSP keeps a local TypeScript 5.9.3 fallback toolchain. A usable workspace TypeScript is preferred; TypeScript 7 workspaces fall back because the current LSP ecosystem still depends on the tsserver API.
 - **File path boundary**: File operations check configured roots and protected paths. This is not an OS sandbox for shell commands or the optional PTY; use separately configured OS/container isolation for that boundary.

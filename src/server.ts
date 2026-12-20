@@ -5,9 +5,9 @@ import type {
 } from '@modelcontextprotocol/server';
 import { SecurityManager } from './security.js';
 import { registerFileTools } from './tools/file-tools.js';
-import { registerShellTools } from './tools/shell-tools.js';
+import { CommandOwners } from './modules/commands/index.js';
 import { registerLspTools } from './tools/lsp-tools.js';
-import { registerSkillTools, watchProjectSkills } from './tools/skills.js';
+import { registerSkills, watchProjectSkills } from './modules/skills/index.js';
 import { registerMcpClientTools } from './tools/mcp-client-tools.js';
 import { getMcpInstructions } from './tools/system-tools.js';
 import * as path from 'node:path';
@@ -147,9 +147,15 @@ export function createServerFactory(
         : undefined;
     const features = { files: !!filesCore, terminal: !!terminalRuntime };
 
+    const commandOwners = new CommandOwners();
     const factory: ServerFactory = (context) => {
         const modernHttp =
             context?.era === 'modern' && !!context.httpDataBindings;
+        const commands = commandOwners.bind(
+            context?.era === 'modern',
+            modernHttp ? context.httpDataBindings : undefined,
+            context?.authInfo,
+        );
         const discovery = manifest(features, modernHttp ? 2 : 1);
         const server = new McpServer(
             {
@@ -159,6 +165,7 @@ export function createServerFactory(
             {
                 // Pass the instruction string to the initialize response
                 instructions,
+                extensions: commands.extensions,
                 capabilities: {
                     resources: { subscribe: true },
                     ...(features.files || features.terminal
@@ -173,19 +180,13 @@ export function createServerFactory(
 
         // Register all functional tool modules
         registerFileTools(server, security, standardCore);
-        registerShellTools(server, security);
+        commands.register(server, security);
 
         if (enableLsp) {
             registerLspTools(server, security);
         }
 
-        const skills = registerSkillTools(
-            server,
-            workingDir,
-            security,
-            profile,
-            !modernHttp,
-        );
+        const skills = registerSkills(server, workingDir, profile, !modernHttp);
         registerMcpClientTools(server, { maxSessions: maxMcpSessions });
 
         const requireExtension =
@@ -233,7 +234,20 @@ export function createServerFactory(
         }
         return server;
     };
-    factory.close = () => terminalStore?.close() ?? Promise.resolve();
+    factory.close = async () => {
+        const results = await Promise.allSettled([
+            commandOwners.close(),
+            terminalStore?.close(),
+        ]);
+        const failures = results.filter(
+            (result) => result.status === 'rejected',
+        );
+        if (failures.length)
+            throw new AggregateError(
+                failures.map((f) => f.reason),
+                'Factory cleanup failed',
+            );
+    };
     factory.subscribeCatalogUpdates = (notify) =>
         watchProjectSkills(workingDir, () => {
             notify.toolsChanged();

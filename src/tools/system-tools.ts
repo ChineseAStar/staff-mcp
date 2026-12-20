@@ -24,7 +24,7 @@ export function getMcpInstructions(
   const isWin = platform === "win32";
   const isDocker = security.mode === "container";
 
-  // Use the same platform assumptions as shell-tools.ts.
+  // Match command shell selection.
   let shell = isWin ? "cmd.exe or PowerShell" : "/bin/sh";
   if (!isWin) {
     if (isDocker) {
@@ -50,7 +50,7 @@ export function getMcpInstructions(
 Workspace: ${workingDir}
 ${isDocker ? "Configured public roots (Files App/resources/transfers)" : "Allowed paths"}: [${allowedDirs.join(", ")}]
 Environment: ${environment}; OS ${platform}; shell ${shell}; path separator '${path.sep}'.
-Use 'execute_command' for all shell commands. If it returns a task ID, continue that task with 'manage_background_task'; do not rerun the command.
+Use 'execute_command' once per shell command (waitMs: 0 for immediate background). For a running command or Tasks handle use its taskId with 'read_command' (pass nextCursor as cursor for new output) or 'stop_command'. If a reply is lost, check 'list_commands'; never replay a command to check progress.
 Keep assistant-only temporary files, logs, experiments, notes, and caches under '.staff/' unless the workspace defines another scratch location.
 
 ${modeGuidance}

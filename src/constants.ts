@@ -1,39 +1,9 @@
 import * as path from "path";
 
 export const CHARACTER_LIMIT = 100000;
-export const DEFAULT_TIMEOUT = 10000;
-/**
- * Upper bound for blocking waits in execute_command. The tool must respond well before
- * any MCP client-side request timeout (chat-ai: 1 hour), otherwise the caller gives up
- * and the auto-backgrounded task's taskId is lost (orphaned background task).
- */
-export const MAX_WAIT_TIMEOUT = 1800000; // 30 minutes
 export const SEARCH_MAX_COLUMNS = 200;
 export const SEARCH_MAX_MATCHES = 200;
 export const SEARCH_EXEC_MAX_BUFFER = 50 * 1024 * 1024; // 50MB
-
-// --- Background task management (unified shell execution) ---
-
-/** Max log chunks kept per background task. */
-export const TASK_LOG_MAX_CHUNKS = 1000;
-
-/** Max total log characters kept per background task (oldest output dropped first). */
-export const TASK_LOG_MAX_CHARS = 100 * 1024; // 100KB
-
-/** How many exited tasks are kept for postmortem log inspection. */
-export const TASK_EXITED_KEEP = 20;
-
-/** Upper bound for the 'wait' param of manage_background_task action "logs". */
-export const LOGS_WAIT_MAX = 60000;
-
-/** Lines of recent output included when execute_command moves a running process to background. */
-export const YIELD_TAIL_LINES = 100;
-
-/** Grace period after SIGTERM before escalating to SIGKILL when stopping a task. */
-export const STOP_GRACE_MS = 2000;
-
-/** Max characters returned in a single tool result for command output. */
-export const RESULT_MAX_CHARS = 50000;
 
 // --- Image reading support ---
 

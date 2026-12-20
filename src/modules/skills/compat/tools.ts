@@ -1,23 +1,16 @@
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { RegisteredPrompt } from "@modelcontextprotocol/server";
+import type { McpServer, RegisteredPrompt } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { SkillManager } from "../skills/manager.js";
-import type { SkillInfo } from "../skills/manager.js";
-import { registerSkillResources } from "../skills/resources.js";
-import type { SkillResources } from "../skills/resources.js";
-import * as fsSync from "fs";
+import { SkillManager, type SkillInfo } from "../manager.js";
+import { watchProjectSkills } from "../watch.js";
 import * as path from "path";
-import type { SecurityManager } from "../security.js";
-import { registerServerCleanup } from "../utils/server-lifecycle.js";
+import { registerServerCleanup } from "../../../utils/server-lifecycle.js";
 
-export function registerSkillTools(
+export function registerSkillCompatibility(
   server: McpServer,
   workingDir: string,
-  _security: SecurityManager,
   profile: string = "default",
   watchProjectChanges = true,
-): SkillResources {
-  const resources = registerSkillResources(server, workingDir, profile);
+): void {
   let skillsMap = SkillManager.loadSkills(workingDir, profile);
   const promptMap = new Map<string, RegisteredPrompt>();
 
@@ -178,7 +171,7 @@ export function registerSkillTools(
             promptDescMap.set(skill.name, skill.description);
           }
         } else {
-          // SDK 2.4 stores prompts in a plain object and rejects inherited names.
+          // The SDK stores prompts in a plain object and rejects inherited names.
           // These skills were previously lost by the manager's own plain object;
           // keep them available to tools/standard skills without breaking startup.
           if (Object.hasOwn(Object.prototype, skill.name)) {
@@ -230,72 +223,6 @@ export function registerSkillTools(
       }),
     );
   }
-  return resources;
-}
-
-/** One endpoint watcher can publish invalidations for stateless request facades. */
-export function watchProjectSkills(workingDir: string, onChange: () => void): () => void {
-  // Watcher logic — 仅监听项目级 .staff/skills 目录
-  // 目录不存在则自动创建；被删除后自动重建并恢复监听
-  // 全局目录和内置目录的 skill 变动需重启才能生效
-  const projectSkillDir = path.join(workingDir, ".staff", "skills");
-
-  let watcher: fsSync.FSWatcher | null = null;
-  let watchTimeout: NodeJS.Timeout | null = null;
-  let disposed = false;
-  const DEBOUNCE_MS = 1000; // 1秒防抖
-
-  const stop = () => {
-    if (disposed) return;
-    disposed = true;
-    if (watchTimeout) {
-      clearTimeout(watchTimeout);
-      watchTimeout = null;
-    }
-    const activeWatcher = watcher;
-    watcher = null;
-    activeWatcher?.close();
-  };
-
-  const handleWatchEvent = () => {
-    if (disposed) return;
-    if (watchTimeout) {
-      clearTimeout(watchTimeout);
-    }
-
-    watchTimeout = setTimeout(() => {
-      watchTimeout = null;
-      if (disposed) return;
-      try {
-        onChange();
-      } catch (err) {
-        console.error("[SkillTools] Error reloading skills after file change:", err);
-      }
-    }, DEBOUNCE_MS);
-  };
-
-  const startWatcher = () => {
-    if (disposed) return;
-    if (!fsSync.existsSync(projectSkillDir)) {
-      fsSync.mkdirSync(projectSkillDir, { recursive: true });
-      console.log(`[SkillTools] Created project skill dir: ${projectSkillDir}`);
-    }
-    try {
-      watcher = fsSync.watch(projectSkillDir, { recursive: true }, handleWatchEvent);
-      console.log(`[SkillTools] Watching project skill dir: ${projectSkillDir}`);
-      watcher.on("close", () => {
-        watcher = null;
-        if (disposed) return;
-        console.log(`[SkillTools] Watch closed, re-establishing on: ${projectSkillDir}`);
-        startWatcher();
-      });
-    } catch (e) {
-      console.error(`[SkillTools] Failed to watch ${projectSkillDir}:`, e);
-    }
-  };
-
-  startWatcher();
-  return stop;
 }
 
 function buildSkillOutput(skill: SkillInfo): string {

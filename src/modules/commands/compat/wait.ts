@@ -1,0 +1,8 @@
+import type { Command } from '../manager.js';
+import { commandResult } from '../results.js';
+
+/** A client without Tasks gets an ordinary result after the full requested wait. */
+export async function waitForCommand(command: Command, waitMs: number, signal?: AbortSignal) {
+    await command.wait(waitMs - command.elapsedMs, signal);
+    return commandResult(command.snapshot(), true);
+}

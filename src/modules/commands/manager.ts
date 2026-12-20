@@ -1,0 +1,220 @@
+import { randomUUID } from 'node:crypto';
+import { CommandLog } from './log.js';
+import { FINISHED_KEEP, MAX_WAIT_MS, STOP_GRACE_MS } from './limits.js';
+import { signalGroup, spawnCommand } from './process.js';
+
+export type CommandStatus = 'running' | 'stopping' | 'exited' | 'stopped' | 'spawn_failed';
+export type ReadOptions = {
+    waitMs?: number;
+    until?: 'exit' | 'output';
+    cursor?: string;
+    tail?: number;
+};
+
+export class Command {
+    readonly taskId = randomUUID();
+    readonly createdAt = Date.now();
+    updatedAt = this.createdAt;
+    private readonly log = new CommandLog(this.taskId);
+    status: CommandStatus = 'running';
+    // Only commands actually handed out by TasksExtension are addressable by tasks/*.
+    published = false;
+    private pid?: number;
+    private exitCode: number | null = null;
+    private signal: string | null = null;
+    private escalation?: NodeJS.Timeout;
+    private readonly exitWaiters = new Set<() => void>();
+    private readonly outputWaiters = new Set<() => void>();
+
+    constructor(readonly command: string) {}
+
+    get finished() {
+        return this.status !== 'running' && this.status !== 'stopping';
+    }
+
+    get elapsedMs() {
+        return Math.max(0, (this.finished ? this.updatedAt : Date.now()) - this.createdAt);
+    }
+
+    start(cwd: string, onFinish: () => void) {
+        const finish = (code: number | null, signal: string | null, failed = false) => {
+            if (this.finished) return;
+            clearTimeout(this.escalation);
+            // A leader can close its pipes before a TERM-resistant grandchild exits.
+            if (this.status === 'stopping' && this.pid && process.platform !== 'win32') {
+                signalGroup(this.pid, 'SIGKILL');
+            }
+            this.pid = undefined;
+            this.status = failed
+                ? 'spawn_failed'
+                : this.status === 'stopping'
+                  ? 'stopped'
+                  : 'exited';
+            this.exitCode = code;
+            this.signal = signal;
+            this.updatedAt = Date.now();
+            for (const wake of this.exitWaiters) wake();
+            for (const wake of this.outputWaiters) wake();
+            onFinish();
+        };
+        const failed = (error: unknown) => {
+            if (this.finished) return;
+            this.append(
+                `[Process error: ${error instanceof Error ? error.message : String(error)}]`,
+            );
+            if (!this.pid) finish(null, null, true);
+        };
+        let child;
+        try {
+            child = spawnCommand(this.command, cwd);
+        } catch (error) {
+            failed(error);
+            return;
+        }
+        this.pid = child.pid;
+        child.on('error', failed);
+        // 'exit' can precede the last pipe data. 'close' also follows a failed spawn.
+        child.once('close', (code, signal) => finish(code, signal));
+        child.stdout
+            ?.setEncoding('utf8')
+            .on('data', (text) => this.append(text))
+            .on('error', failed);
+        child.stderr
+            ?.setEncoding('utf8')
+            .on('data', (text) => this.append(`ERR: ${text}`))
+            .on('error', failed);
+    }
+
+    private append(text: string) {
+        if (this.finished) return;
+        this.log.append(text);
+        this.updatedAt = Date.now();
+        for (const wake of this.outputWaiters) wake();
+    }
+
+    // Cancelling a request only releases its waiter, not the command. A lost reply
+    // can be recovered with list/read, never by spawning a replacement process.
+    wait(ms: number, signal?: AbortSignal, output = false): Promise<void> {
+        if (this.finished || ms <= 0 || signal?.aborted) return Promise.resolve();
+        return new Promise((resolve) => {
+            const waiters = output ? this.outputWaiters : this.exitWaiters;
+            const wake = () => {
+                clearTimeout(timer);
+                waiters.delete(wake);
+                signal?.removeEventListener('abort', wake);
+                resolve();
+            };
+            const timer = setTimeout(wake, Math.min(ms, MAX_WAIT_MS));
+            waiters.add(wake);
+            signal?.addEventListener('abort', wake, { once: true });
+        });
+    }
+
+    snapshot(offset = 0, tail?: number) {
+        return {
+            taskId: this.taskId,
+            status: this.status,
+            exitCode: this.exitCode,
+            signal: this.signal,
+            elapsedMs: this.elapsedMs,
+            ...this.log.read(offset, tail),
+        };
+    }
+
+    async read({ cursor, tail, until = 'output', waitMs = 0 }: ReadOptions, signal?: AbortSignal) {
+        const offset = this.log.offset(cursor);
+        // A cursor may already have unread output. With no cursor a positive
+        // wait observes the next change, then returns the current snapshot.
+        if (until === 'exit' || cursor === this.log.cursor || cursor === undefined) {
+            await this.wait(waitMs, signal, until === 'output');
+        }
+        return this.snapshot(offset, tail);
+    }
+
+    requestStop() {
+        if (this.status !== 'running') return;
+        if (this.pid && !signalGroup(this.pid, 'SIGTERM')) {
+            throw new Error('Unable to signal the command process group.');
+        }
+        this.status = 'stopping';
+        this.updatedAt = Date.now();
+        this.escalation = setTimeout(() => {
+            if (this.pid && !signalGroup(this.pid, 'SIGKILL')) {
+                this.append('[Unable to kill the command process group]');
+            }
+        }, STOP_GRACE_MS);
+    }
+
+    async stop(signal?: AbortSignal) {
+        this.requestStop();
+        await this.wait(STOP_GRACE_MS + 1_000, signal);
+        return this.snapshot();
+    }
+}
+
+/** One owner, one source of truth for native tools and the SDK TaskStore. */
+export class CommandManager {
+    readonly principal = randomUUID();
+    private readonly commands = new Map<string, Command>();
+    private readonly finished: string[] = [];
+    private closing?: Promise<void>;
+
+    start(command: string, cwd: string) {
+        if (this.closing) throw new Error('Command owner is closed.');
+        const task = new Command(command);
+        this.commands.set(task.taskId, task);
+        task.start(cwd, () => {
+            this.finished.push(task.taskId);
+            if (this.finished.length > FINISHED_KEEP) this.commands.delete(this.finished.shift()!);
+        });
+        return task;
+    }
+
+    forgetFinished(id: string) {
+        const index = this.finished.indexOf(id);
+        if (index < 0) return;
+        this.finished.splice(index, 1);
+        this.commands.delete(id);
+    }
+
+    find(id: string) {
+        return this.commands.get(id);
+    }
+
+    get(id: string) {
+        const command = this.find(id);
+        if (!command) throw new Error('Command not found.');
+        return command;
+    }
+
+    list(status: 'all' | 'running' | 'finished' = 'all') {
+        return [...this.commands.values()]
+            .filter((task) => status === 'all' || task.finished === (status === 'finished'))
+            .map(({ taskId, status, command, elapsedMs }) => ({
+                taskId,
+                status,
+                command,
+                elapsedMs,
+            }));
+    }
+
+    close() {
+        this.closing ??= Promise.allSettled(
+            [...this.commands.values()].map(async (task) => {
+                if (task.finished) return;
+                await task.stop();
+                if (!task.finished) throw new Error('Command termination not confirmed.');
+            }),
+        ).then((results) => {
+            const failures = results.filter((result) => result.status === 'rejected');
+            if (failures.length)
+                throw new AggregateError(
+                    failures.map((f) => f.reason),
+                    'Command cleanup failed',
+                );
+            this.commands.clear();
+            this.finished.length = 0;
+        });
+        return this.closing;
+    }
+}

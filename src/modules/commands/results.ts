@@ -1,0 +1,23 @@
+import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { Command } from './manager.js';
+
+export function commandResult(
+    snapshot: ReturnType<Command['snapshot']>,
+    execution = false,
+): CallToolResult {
+    const { taskId, status, exitCode, signal, elapsedMs, output, nextCursor, truncated } = snapshot;
+    const text = [
+        `Task ID: ${taskId} | Status: ${status} | ${elapsedMs}ms`,
+        ...(exitCode !== null ? [`Exit Code: ${exitCode}`] : []),
+        ...(signal ? [`Signal: ${signal}`] : []),
+        `Next cursor: ${nextCursor}`,
+        ...(truncated ? ['[Earlier output truncated]'] : []),
+        output,
+    ].join('\n');
+    const failed = status === 'spawn_failed' || (status === 'exited' && exitCode !== 0);
+    return {
+        content: [{ type: 'text', text }],
+        structuredContent: snapshot,
+        ...(execution && failed ? { isError: true } : {}),
+    };
+}
