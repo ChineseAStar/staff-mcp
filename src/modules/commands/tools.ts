@@ -48,7 +48,7 @@ export function registerCommandTools(
                     waitMs: wait
                         .default(DEFAULT_WAIT_MS)
                         .describe(
-                            'Wait up to this many ms (0 backgrounds immediately; Tasks fast path at most 150 ms).',
+                            'Wait up to this many ms (0 backgrounds immediately; Tasks fast path at most 100 ms).',
                         ),
                 })
                 .strict(),
@@ -81,7 +81,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Read command status and output without starting anything. Pass nextCursor as cursor for only new output. waitMs: 0 polls immediately; otherwise wait for new output or exit, or only exit with until: "exit".',
+                'Read command status and output without starting anything. Pass nextCursor as cursor for only new output. waitMs: 0 polls immediately; otherwise wait for new output or exit, or only exit with until: "exit" (default).',
             inputSchema: z
                 .object({
                     taskId,
@@ -99,7 +99,7 @@ export function registerCommandTools(
             outputSchema,
         },
         async ({ taskId, ...options }, ctx) =>
-            commandResult(await manager.get(taskId).read(options, ctx.mcpReq.signal)),
+            commandResult(await manager.get(taskId).read({ ...options, until: options.until ?? 'exit' }, ctx.mcpReq.signal)),
     );
 
     server.registerTool(
@@ -119,7 +119,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'List commands in this scope, including recent finished commands. Running includes stopping. Recover a taskId here rather than repeating a command.',
+                'List commands in this scope. Defaults to running; use all to include recent finished commands. Running includes stopping. Recover a taskId here rather than repeating a command.',
             inputSchema: z
                 .object({ status: z.enum(['running', 'finished', 'all']).optional() })
                 .strict(),
@@ -128,7 +128,7 @@ export function registerCommandTools(
             }),
         },
         async ({ status }) => {
-            const structuredContent = { commands: manager.list(status) };
+            const structuredContent = { commands: manager.list(status ?? 'running') };
             return {
                 content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
                 structuredContent,

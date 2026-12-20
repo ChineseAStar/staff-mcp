@@ -1,12 +1,54 @@
 import assert from "node:assert/strict";
 import { test, after } from "node:test";
-import {
-  executeCommandCore,
-  getTaskLogsCore,
-  stopTaskCore,
-  listTasksCore,
-  cleanupAllTasks,
-} from "../src/modules/commands/compat/core.js";
+import { CommandManager } from '../src/modules/commands/manager.js';
+import { waitForCommand } from '../src/modules/commands/compat/wait.js';
+
+const manager = new CommandManager();
+const missing = { text: 'Task not found.', isError: true };
+
+async function executeCommandCore(command: string, cwd: string, timeout: number) {
+    const task = manager.start(command, cwd);
+    const result = await waitForCommand(task, timeout);
+    if (task.finished) manager.forgetFinished(task.taskId);
+    const content = result.content?.[0];
+    const text = content?.type === 'text' ? content.text : '';
+    return {
+        text: task.finished ? text : `[Process still running; NOT killed]\n${text}`,
+        isError: !!result.isError,
+        taskId: task.finished ? undefined : task.taskId,
+    };
+}
+
+function listTasksCore() {
+    const tasks = manager.list();
+    return {
+        text: tasks.length ? JSON.stringify(tasks) : 'No background tasks found.',
+        isError: false,
+    };
+}
+
+async function getTaskLogsCore(taskId: string, tail: number, wait: number) {
+    const task = manager.find(taskId);
+    if (!task) return missing;
+    const result = await task.read({ tail, waitMs: wait });
+    const status =
+        result.status === 'stopped'
+            ? 'killed by stop'
+            : `${result.status} (code: ${result.exitCode})`;
+    return { text: `Status: ${status}\n${result.output}`, isError: false };
+}
+
+async function stopTaskCore(taskId: string) {
+    const task = manager.find(taskId);
+    if (!task) return missing;
+    const already = task.finished;
+    const result = await task.stop();
+    return { text: `Task ${taskId} ${already ? 'already ' : ''}${result.status}.`, isError: false };
+}
+
+function cleanupAllTasks() {
+    return manager.close();
+}
 
 const CWD = process.cwd();
 const NODE = `"${process.execPath}"`;
