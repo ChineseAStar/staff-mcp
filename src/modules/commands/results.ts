@@ -7,10 +7,10 @@ export function commandResult(
 ): CallToolResult {
     const { taskId, status, exitCode, signal, elapsedMs, output, nextCursor, truncated } = snapshot;
     const text = [
-        `Task ID: ${taskId} | Status: ${status} | ${elapsedMs}ms`,
+        `${taskId ? `Task ID: ${taskId} | ` : ''}Status: ${status} | ${elapsedMs}ms`,
         ...(exitCode !== null ? [`Exit Code: ${exitCode}`] : []),
         ...(signal ? [`Signal: ${signal}`] : []),
-        `Next cursor: ${nextCursor}`,
+        ...(nextCursor ? [`Next cursor: ${nextCursor}`] : []),
         ...(truncated ? ['[Output truncated]'] : []),
         ...(snapshot.hasMore ? ['[More output available: continue with nextCursor]'] : []),
         output,

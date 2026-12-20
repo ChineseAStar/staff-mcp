@@ -6,14 +6,19 @@ export class CommandLog {
     private first = 0;
     private end = 0;
 
-    constructor(private readonly taskId: string) {}
+    // A cursor is scoped by the supplied taskId, not a second bearer handle.
+    private readonly prefix: string;
+
+    constructor(taskId: string) {
+        this.prefix = `${taskId.slice(0, 13)}:`;
+    }
 
     get needsPaging() {
         return this.end - this.first > RESULT_MAX_CHARS;
     }
 
     get cursor(): string {
-        return `${this.taskId}:${this.end}`;
+        return `${this.prefix}${this.end}`;
     }
 
     append(text: string): void {
@@ -36,11 +41,10 @@ export class CommandLog {
 
     offset(cursor?: string): number {
         if (cursor === undefined) return 0;
-        const prefix = `${this.taskId}:`;
-        const value = cursor.slice(prefix.length);
+        const value = cursor.slice(this.prefix.length);
         const offset = Number(value);
         if (
-            !cursor.startsWith(prefix) ||
+            !cursor.startsWith(this.prefix) ||
             !/^(0|[1-9]\d*)$/.test(value) ||
             !Number.isSafeInteger(offset) ||
             offset > this.end
@@ -76,7 +80,7 @@ export class CommandLog {
         next += output.length;
         return {
             output,
-            nextCursor: `${this.taskId}:${next}`,
+            nextCursor: `${this.prefix}${next}`,
             truncated: length > output.length,
             ...(next < this.end && { hasMore: true }),
         };

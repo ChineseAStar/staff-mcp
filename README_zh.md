@@ -316,11 +316,11 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 | 工具 | 行为 |
 | --- | --- |
 | `execute_command(command, cwd?, waitMs?)` | 只启动一次。默认等待 10000 ms，最多 1800000 ms；0 立即后台。等待结束不杀进程。工作目录和 shell 初始化规则不变。 |
-| `read_command(taskId, waitMs?, until?, cursor?, tail?)` | 默认 `waitMs:0` 立即读取，供宿主轮询。正值按 `until:"exit"`（默认，等待结束）或 `"output"`（新输出或结束）等待。用上次 `nextCursor` 增量读取，省略则取当前日志；`tail` 只保留最后 N 行。 |
+| `read_command(taskId, waitMs?, until?, cursor?, tail?)` | 默认 `waitMs:0` 立即读取，供宿主轮询。正值按 `until:"exit"`（默认，等待结束）或 `"output"`（新输出或结束）等待。用上次 `nextCursor` 增量读取，省略则取当前日志；`tail` 仅选取最后 N 行，不清除缓存。 |
 | `stop_command(taskId)` | 幂等停止进程组。POSIX 先发 TERM，必要时升级为 KILL；Windows 使用 `taskkill /T /F`。结束后仍可读日志。 |
-| `list_commands(status?)` | 默认 `running`；`running` 包含正在停止的命令，`finished` 仅列终态。返回 `{commands:[{taskId,status,command,elapsedMs}]}`。 |
+| `list_commands(status?)` | 默认 `running`；`running` 包含正在停止的命令，`finished` 仅列终态。返回 `{commands:[{taskId,status,command,cwd,exitCode,signal,elapsedMs}]}`。 |
 
-现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId,status,exitCode,signal,elapsedMs,output,nextCursor,truncated}`，状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。`tail` 则按要求跳过更早内容。
+现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId?,status,exitCode,signal,elapsedMs,output,nextCursor?,truncated}`。仅仍可追踪的结果返回 `taskId` 和 `nextCursor`；任务列表不是完整执行历史，停止不是暂停，不能恢复。状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。`tail` 则按要求跳过更早内容。
 
 每个 Staff 进程最多同时运行或停止中 32 条命令，满额拒绝新命令。后台任务及需分页的结果在内存中最多保留最近 100 条，完成后最长 1 小时，连接清理时可提前释放。同步完整返回的结果不挤占名额。各连接共享容量但不共享查询权限。
 

@@ -15,12 +15,15 @@ const taskId = z.string().min(1);
 const wait = z.number().int().min(0).max(MAX_WAIT_MS);
 const status = z.enum(['running', 'stopping', 'exited', 'stopped', 'spawn_failed']);
 const elapsedMs = z.number().int().nonnegative();
-const outputSchema = z.object({
-    taskId,
+const state = {
     status,
     exitCode: z.number().int().nullable(),
     signal: z.string().nullable(),
     elapsedMs,
+};
+const outputSchema = z.object({
+    ...state,
+    taskId,
     output: z.string(),
     nextCursor: z.string(),
     truncated: z.boolean(),
@@ -38,7 +41,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Start a shell command once with host/container permissions. The cwd is checked, not an OS sandbox. A wait limit never kills the process. Tasks clients receive a handle for long commands; use its taskId directly with read_command or stop_command. Never replay to check progress.',
+                'Start a shell command once with host/container permissions. The cwd is checked, not an OS sandbox. A wait limit never kills the process. Only retained commands return a taskId for follow-up. No ID means the result is final. Check exitCode (nonzero means failure); never rerun to check progress.',
             inputSchema: z
                 .object({
                     command: z.string().min(1),
@@ -53,7 +56,7 @@ export function registerCommandTools(
                         ),
                 })
                 .strict(),
-            outputSchema,
+            outputSchema: outputSchema.partial({ taskId: true, nextCursor: true }),
         },
         async ({ command, cwd, waitMs }, ctx) => {
             const { signal, inputResponses, droppedInputResponseKeys, requestState } = ctx.mcpReq;
@@ -82,7 +85,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Read command status and output without starting anything. Pass nextCursor as cursor to continue when hasMore is true or to read new output. waitMs: 0 polls immediately; otherwise wait for new output or exit, or only exit with until: "exit" (default).',
+                'Read a retained command. waitMs defaults to 0; positive waits end on exit (default) or new output (until: "output"). Use nextCursor as cursor for more pages or new output. tail selects recent lines without deleting logs.',
             inputSchema: z
                 .object({
                     taskId,
@@ -108,7 +111,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Stop a command process group (TERM, then KILL). Repeated stops are safe. Output remains readable.',
+                'Terminate a command process group, not pause it. There is no resume. Check status for confirmation. Repeated stops are safe.',
             inputSchema: z.object({ taskId }).strict(),
             outputSchema,
         },
@@ -120,12 +123,12 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'List commands in this scope. Defaults to running; use all to include recent finished commands. Running includes stopping. Recover a taskId here rather than repeating a command.',
+                'List retained commands, not execution history. Defaults to running (includes stopping); finished or all includes retained results. Omitted after expiry or eviction.',
             inputSchema: z
                 .object({ status: z.enum(['running', 'finished', 'all']).optional() })
                 .strict(),
             outputSchema: z.object({
-                commands: z.array(z.object({ taskId, status, command: z.string(), elapsedMs })),
+                commands: z.array(z.object({ taskId, command: z.string(), cwd: z.string(), ...state })),
             }),
         },
         async ({ status }) => {

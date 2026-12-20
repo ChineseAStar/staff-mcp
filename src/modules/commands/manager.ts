@@ -32,7 +32,7 @@ export class Command {
     private readonly exitWaiters = new Set<() => void>();
     private readonly outputWaiters = new Set<() => void>();
 
-    constructor(readonly command: string) {}
+    constructor(readonly command: string, readonly cwd: string) {}
 
     get finished() {
         return this.status !== 'running' && this.status !== 'stopping';
@@ -42,7 +42,7 @@ export class Command {
         return Math.max(0, (this.finished ? this.updatedAt : Date.now()) - this.createdAt);
     }
 
-    start(cwd: string, onFinish: () => void) {
+    start(onFinish: () => void) {
         const finish = (code: number | null, signal: string | null, failed = false) => {
             if (this.finished) return;
             clearTimeout(this.escalation);
@@ -72,7 +72,7 @@ export class Command {
         };
         let child;
         try {
-            child = spawnCommand(this.command, cwd);
+            child = spawnCommand(this.command, this.cwd);
         } catch (error) {
             failed(error);
             return;
@@ -116,15 +116,26 @@ export class Command {
         });
     }
 
-    snapshot(offset = 0, tail?: number) {
+    private state() {
         return {
-            taskId: this.taskId,
             status: this.status,
             exitCode: this.exitCode,
             signal: this.signal,
             elapsedMs: this.elapsedMs,
-            ...this.log.read(offset, tail),
         };
+    }
+
+    summary() {
+        // Listing can expose a handle during the initial wait, before Tasks publishes it.
+        if (!this.finished) this.detached = true;
+        return { taskId: this.taskId, command: this.command, cwd: this.cwd, ...this.state() };
+    }
+
+    snapshot(offset = 0, tail?: number) {
+        const { nextCursor, ...log } = this.log.read(offset, tail);
+        // Fully delivered one-shot commands have already left the manager.
+        const handle = !this.finished || recent.has(this) ? { taskId: this.taskId, nextCursor } : {};
+        return { ...this.state(), ...handle, ...log };
     }
 
     async read({ cursor, tail, until = 'output', waitMs = 0 }: ReadOptions, signal?: AbortSignal) {
@@ -173,10 +184,10 @@ export class CommandManager {
         if (running >= MAX_RUNNING) {
             throw new Error(`Limit of ${MAX_RUNNING} running commands reached. Check list_commands or wait for a command to finish.`);
         }
-        const task = new Command(command);
+        const task = new Command(command, cwd);
         this.commands.set(task.taskId, task);
         running++;
-        task.start(cwd, () => {
+        task.start(() => {
             running--;
             if (!task.retainResult) {
                 this.commands.delete(task.taskId);
@@ -212,12 +223,7 @@ export class CommandManager {
     list(status: 'all' | 'running' | 'finished' = 'all') {
         return [...this.commands.values()]
             .filter((task) => status === 'all' || task.finished === (status === 'finished'))
-            .map(({ taskId, status, command, elapsedMs }) => ({
-                taskId,
-                status,
-                command,
-                elapsedMs,
-            }));
+            .map((task) => task.summary());
     }
 
     close() {
