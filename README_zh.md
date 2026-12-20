@@ -320,7 +320,9 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 | `stop_command(taskId)` | 幂等停止进程组。POSIX 先发 TERM，必要时升级为 KILL；Windows 使用 `taskkill /T /F`。结束后仍可读日志。 |
 | `list_commands(status?)` | 默认 `running`；`running` 包含正在停止的命令，`finished` 仅列终态。返回 `{commands:[{taskId,status,command,elapsedMs}]}`。 |
 
-现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId,status,exitCode,signal,elapsedMs,output,nextCursor,truncated}`，状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。每个范围保留最近 20 条结束记录，不持久化。
+现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId,status,exitCode,signal,elapsedMs,output,nextCursor,truncated}`，状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。`tail` 则按要求跳过更早内容。
+
+每个 Staff 进程最多同时运行或停止中 32 条命令，满额拒绝新命令。后台任务及需分页的结果在内存中最多保留最近 100 条，完成后最长 1 小时，连接清理时可提前释放。同步完整返回的结果不挤占名额。各连接共享容量但不共享查询权限。
 
 stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组。现代 HTTP 按监听器和已验证身份跨请求共享，不依赖 DATA2、会话头或客户端自报身份；当前共享 token 对应一个身份，未鉴权时所有调用者共享公共范围。需要用户隔离时请使用独立端点和 OS 权限。取消等待或丢失响应不代表进程未启动；先列出并读取命令，不要重新执行。每次新的执行请求都可能产生新的副作用。
 

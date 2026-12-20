@@ -24,6 +24,7 @@ const outputSchema = z.object({
     output: z.string(),
     nextCursor: z.string(),
     truncated: z.boolean(),
+    hasMore: z.boolean().optional(),
 });
 
 export function registerCommandTools(
@@ -81,7 +82,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Read command status and output without starting anything. Pass nextCursor as cursor for only new output. waitMs: 0 polls immediately; otherwise wait for new output or exit, or only exit with until: "exit" (default).',
+                'Read command status and output without starting anything. Pass nextCursor as cursor to continue when hasMore is true or to read new output. waitMs: 0 polls immediately; otherwise wait for new output or exit, or only exit with until: "exit" (default).',
             inputSchema: z
                 .object({
                     taskId,

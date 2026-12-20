@@ -11,7 +11,8 @@ export function commandResult(
         ...(exitCode !== null ? [`Exit Code: ${exitCode}`] : []),
         ...(signal ? [`Signal: ${signal}`] : []),
         `Next cursor: ${nextCursor}`,
-        ...(truncated ? ['[Earlier output truncated]'] : []),
+        ...(truncated ? ['[Output truncated]'] : []),
+        ...(snapshot.hasMore ? ['[More output available: continue with nextCursor]'] : []),
         output,
     ].join('\n');
     const failed = status === 'spawn_failed' || (status === 'exited' && exitCode !== 0);

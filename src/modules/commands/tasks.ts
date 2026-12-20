@@ -7,8 +7,7 @@ import {
 } from '@modelcontextprotocol/server/ext/tasks';
 import type { Command, CommandManager } from './manager.js';
 import { commandResult } from './results.js';
-
-const pollIntervalMs = 1_000;
+import { TASK_POLL_MS } from './limits.js';
 
 function metadata(command: Command) {
     return {
@@ -16,7 +15,7 @@ function metadata(command: Command) {
         createdAt: new Date(command.createdAt).toISOString(),
         lastUpdatedAt: new Date(command.updatedAt).toISOString(),
         ttlMs: null,
-        pollIntervalMs,
+        pollIntervalMs: TASK_POLL_MS,
     };
 }
 
@@ -61,6 +60,6 @@ export function commandTasks(manager: CommandManager) {
     return new TasksExtension(store, {
         principal: () => manager.principal,
         defaultTtlMs: null,
-        defaultPollIntervalMs: pollIntervalMs,
+        defaultPollIntervalMs: TASK_POLL_MS,
     });
 }

@@ -8,6 +8,10 @@ export class CommandLog {
 
     constructor(private readonly taskId: string) {}
 
+    get needsPaging() {
+        return this.end - this.first > RESULT_MAX_CHARS;
+    }
+
     get cursor(): string {
         return `${this.taskId}:${this.end}`;
     }
@@ -59,8 +63,22 @@ export class CommandLog {
             }
             output = output.slice(start + 1);
         }
-        output = output.slice(-RESULT_MAX_CHARS);
-        if (/^[\uDC00-\uDFFF]/.test(output)) output = output.slice(1);
-        return { output, nextCursor: this.cursor, truncated: length > output.length };
+        // A tail deliberately skips earlier data. A forward read must never
+        // advance over a page which the caller hasn't received yet.
+        if (tail !== undefined) output = output.slice(-RESULT_MAX_CHARS);
+        let next = this.end - output.length;
+        if (/^[\uDC00-\uDFFF]/.test(output)) {
+            output = output.slice(1);
+            next++;
+        }
+        output = output.slice(0, RESULT_MAX_CHARS);
+        if (/[\uD800-\uDBFF]$/.test(output)) output = output.slice(0, -1);
+        next += output.length;
+        return {
+            output,
+            nextCursor: `${this.taskId}:${next}`,
+            truncated: length > output.length,
+            ...(next < this.end && { hasMore: true }),
+        };
     }
 }

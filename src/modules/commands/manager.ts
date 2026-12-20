@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CommandLog } from './log.js';
-import { FINISHED_KEEP, MAX_WAIT_MS, STOP_GRACE_MS } from './limits.js';
+import { FINISHED_KEEP, FINISHED_TTL_MS, MAX_RUNNING, MAX_WAIT_MS, STOP_GRACE_MS } from './limits.js';
 import { signalGroup, spawnCommand } from './process.js';
 
 export type CommandStatus = 'running' | 'stopping' | 'exited' | 'stopped' | 'spawn_failed';
@@ -19,6 +19,12 @@ export class Command {
     status: CommandStatus = 'running';
     // Only commands actually handed out by TasksExtension are addressable by tasks/*.
     published = false;
+    detached = false;
+
+    get retainResult() {
+        return this.published || this.detached || this.log.needsPaging;
+    }
+
     private pid?: number;
     private exitCode: number | null = null;
     private signal: string | null = null;
@@ -152,29 +158,45 @@ export class Command {
     }
 }
 
+// Limits cover the entire Staff process. Only the owning manager can look up a command.
+let running = 0;
+const recent = new Map<Command, () => void>();
+
 /** One owner, one source of truth for native tools and the SDK TaskStore. */
 export class CommandManager {
     readonly principal = randomUUID();
     private readonly commands = new Map<string, Command>();
-    private readonly finished: string[] = [];
     private closing?: Promise<void>;
 
     start(command: string, cwd: string) {
         if (this.closing) throw new Error('Command owner is closed.');
+        if (running >= MAX_RUNNING) {
+            throw new Error(`Limit of ${MAX_RUNNING} running commands reached. Check list_commands or wait for a command to finish.`);
+        }
         const task = new Command(command);
         this.commands.set(task.taskId, task);
+        running++;
         task.start(cwd, () => {
-            this.finished.push(task.taskId);
-            if (this.finished.length > FINISHED_KEEP) this.commands.delete(this.finished.shift()!);
+            running--;
+            if (!task.retainResult) {
+                this.commands.delete(task.taskId);
+                return;
+            }
+            const expire = () => {
+                clearTimeout(timer);
+                recent.delete(task);
+                this.commands.delete(task.taskId);
+            };
+            const timer = setTimeout(expire, FINISHED_TTL_MS).unref();
+            recent.set(task, expire);
+            if (recent.size > FINISHED_KEEP) recent.values().next().value?.();
         });
         return task;
     }
 
     forgetFinished(id: string) {
-        const index = this.finished.indexOf(id);
-        if (index < 0) return;
-        this.finished.splice(index, 1);
-        this.commands.delete(id);
+        const task = this.find(id);
+        if (task?.finished) recent.get(task)?.();
     }
 
     find(id: string) {
@@ -212,8 +234,7 @@ export class CommandManager {
                     failures.map((f) => f.reason),
                     'Command cleanup failed',
                 );
-            this.commands.clear();
-            this.finished.length = 0;
+            for (const id of this.commands.keys()) this.forgetFinished(id);
         });
         return this.closing;
     }
