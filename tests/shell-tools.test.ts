@@ -6,7 +6,7 @@ import {
   stopTaskCore,
   listTasksCore,
   cleanupAllTasks,
-} from "../src/tools/shell-tools.js";
+} from "../src/modules/commands/compat/core.js";
 
 const CWD = process.cwd();
 const NODE = `"${process.execPath}"`;

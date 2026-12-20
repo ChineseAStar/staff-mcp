@@ -1,5 +1,5 @@
 import type { Terminal } from '@xterm/xterm';
-import { BridgeError } from '../../file-manager/ui/bridge';
+import { BridgeError } from '../../files/ui/bridge';
 import type { TerminalPresentation } from './stream-adapter';
 
 const INPUT_LIMIT = 32 * 1024;

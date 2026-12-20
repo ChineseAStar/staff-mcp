@@ -21,14 +21,14 @@ import {
     operationId,
     supports,
     isModernRequest,
-} from '../extensions/protocol.js';
-import { FILE_MANAGER, readAppResource } from '../extensions/apps.js';
+} from '../../extensions/protocol.js';
+import { FILE_MANAGER, readAppResource } from '../../extensions/apps.js';
 import {
     TEXT_AUTO_LIMIT,
     TEXT_LIMIT,
     TEXT_PREVIEW_LIMIT,
 } from './text-limits.js';
-import type { SkillResources } from '../skills/resources.js';
+import type { SkillResources } from '../skills/index.js';
 
 const RESOURCE_LIMIT = 256 * 1024;
 // Keep escaped results below the SDK's 10 MiB stdio buffer, including envelope.

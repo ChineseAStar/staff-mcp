@@ -4,25 +4,25 @@ import type {
     ServerNotifier,
 } from '@modelcontextprotocol/server';
 import { SecurityManager } from './security.js';
-import { registerFileTools } from './tools/file-tools.js';
+import { registerFileTools } from './modules/files/tools.js';
 import { CommandOwners } from './modules/commands/index.js';
-import { registerLspTools } from './tools/lsp-tools.js';
+import { registerLspTools } from './modules/lsp/tools.js';
 import { registerSkills, watchProjectSkills } from './modules/skills/index.js';
-import { registerMcpClientTools } from './tools/mcp-client-tools.js';
-import { getMcpInstructions } from './tools/system-tools.js';
+import { registerMcpClientTools } from './modules/mcp-sessions/tools.js';
+import { getMcpInstructions } from './modules/system/instructions.js';
 import * as path from 'node:path';
 import { accessSync, constants, statSync } from 'node:fs';
-import { FileCore } from './file-manager/file-core.js';
+import { FileCore } from './modules/files/file-core.js';
 import { EXTENSIONS, manifest } from './extensions/protocol.js';
 import { installExtensions } from './extensions/runtime.js';
 import type { HttpDataBindings } from './extensions/HttpDataBindings.js';
-import { loadTerminalRuntime } from './terminal/pty.js';
-import { TerminalStore } from './terminal/store.js';
+import { loadTerminalRuntime } from './modules/terminal/pty.js';
+import { TerminalStore } from './modules/terminal/store.js';
 import {
     registerFileResources,
     subscribeFileResourceUpdates,
     validateFileResourceSubscription,
-} from './file-manager/extension.js';
+} from './modules/files/extension.js';
 import { readAppResource } from './extensions/apps.js';
 import { resolveExtensionOptions } from './extensions/config.js';
 import type { ExtensionOptions } from './extensions/config.js';

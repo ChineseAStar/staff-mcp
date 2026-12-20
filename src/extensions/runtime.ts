@@ -12,15 +12,15 @@ import type {
     DataChannel,
     DataSession,
 } from '../data/types.js';
-import { FileCore, FileError } from '../file-manager/file-core.js';
+import { FileCore, FileError } from '../modules/files/file-core.js';
 import {
     FileManagerSession,
     registerFileManager,
-} from '../file-manager/extension.js';
-import { TerminalSession } from '../terminal/session.js';
-import type { TerminalStore } from '../terminal/store.js';
-import { registerTerminal } from '../terminal/extension.js';
-import type { TerminalRuntime } from '../terminal/pty.js';
+} from '../modules/files/extension.js';
+import { TerminalSession } from '../modules/terminal/session.js';
+import type { TerminalStore } from '../modules/terminal/store.js';
+import { registerTerminal } from '../modules/terminal/extension.js';
+import type { TerminalRuntime } from '../modules/terminal/pty.js';
 import {
     DATA,
     FILES,

@@ -15,7 +15,7 @@ if (values.app && !['file-manager', 'terminal'].includes(values.app)) {
 
 for (const app of values.app ? [values.app] : ['file-manager', 'terminal']) {
     const result = await build({
-        entryPoints: [`src/${app}/ui/main.tsx`],
+        entryPoints: [`src/modules/${app === 'file-manager' ? 'files' : app}/ui/main.tsx`],
         outfile: `${app}.js`,
         bundle: true,
         write: false,

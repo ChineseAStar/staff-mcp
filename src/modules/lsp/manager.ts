@@ -3,13 +3,13 @@ import * as path from "path";
 import * as os from "os";
 import * as fs from "fs";
 import { pathToFileURL, fileURLToPath } from "url";
-import { STAFF_MCP_VERSION } from "../package-info.js";
-import { STAFF_TOOLS_DIR, ensureStaffDirs } from "../utils/paths.js";
+import { STAFF_MCP_VERSION } from "../../package-info.js";
+import { STAFF_TOOLS_DIR, ensureStaffDirs } from "../../utils/paths.js";
 
 function pathToUri(filePath: string): string {
   return pathToFileURL(filePath).href;
 }
-import { getPlatformCommand } from "../utils/tool-utils.js";
+import { getPlatformCommand } from "../../utils/tool-utils.js";
 
 export interface LSPConfig {
   command: string[];

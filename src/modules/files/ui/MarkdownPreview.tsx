@@ -11,7 +11,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { readBaseSize, subscribeTheme } from '../../apps/ui/theme';
+import { readBaseSize, subscribeTheme } from '../../../apps/ui/theme';
 import { remarkPreview } from './markdown';
 import { Icon } from './ui';
 

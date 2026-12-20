@@ -5,7 +5,7 @@ import {
     extensionError,
     operationId,
     parse,
-} from '../extensions/protocol.js';
+} from '../../extensions/protocol.js';
 import type { TerminalSession } from './session.js';
 
 /** Business adapter: the stream host never needs terminal dimensions or PTY state. */

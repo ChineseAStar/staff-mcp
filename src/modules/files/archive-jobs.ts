@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { MAX_RECORDS } from '../extensions/protocol.js';
+import { MAX_RECORDS } from '../../extensions/protocol.js';
 import { FileError, fail, fileError, secureDirectory } from './file-core.js';
 import type { FileCore } from './file-core.js';
 

@@ -13,7 +13,7 @@ import {
     TerminalStartupError,
     terminalStartupError,
     type TerminalStartupReason,
-} from './terminal/pty.js';
+} from './modules/terminal/pty.js';
 
 const HANDLED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 const DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 20_000;

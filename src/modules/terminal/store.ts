@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import type { IDisposable } from 'node-pty';
-import { extensionError } from '../extensions/protocol.js';
+import { extensionError } from '../../extensions/protocol.js';
 import type { TerminalPty, TerminalRuntime } from './pty.js';
 
 export const RETAINED_FOR_MS = 2 * 60 * 60 * 1000;

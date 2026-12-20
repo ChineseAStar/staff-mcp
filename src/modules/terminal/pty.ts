@@ -6,8 +6,8 @@ import * as path from 'node:path';
 import { accessSync, constants, statSync, write } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { IPty } from 'node-pty';
-import { extensionError } from '../extensions/protocol.js';
-import { createShellInitRcfile, shellInitPath } from '../shell-init.js';
+import { extensionError } from '../../extensions/protocol.js';
+import { createShellInitRcfile, shellInitPath } from '../../shell-init.js';
 
 export type LinuxPty = IPty & { readonly fd: number };
 /** The platform adapter owns input acceptance and process cleanup, not the wire. */

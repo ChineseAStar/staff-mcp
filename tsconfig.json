@@ -20,7 +20,7 @@
     "node_modules",
     "dist",
     "src/apps/ui",
-    "src/file-manager/ui",
-    "src/terminal/ui"
+    "src/modules/files/ui",
+    "src/modules/terminal/ui"
   ]
 }

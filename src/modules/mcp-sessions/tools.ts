@@ -11,7 +11,7 @@ import type { Transport, Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { spawn, type ChildProcess } from "child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { STAFF_MCP_VERSION } from "../package-info.js";
+import { STAFF_MCP_VERSION } from "../../package-info.js";
 
 interface McpSession {
   sessionId: string;

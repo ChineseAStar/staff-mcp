@@ -14,9 +14,9 @@
     "types": ["react", "react-dom"]
   },
   "include": [
-    "src/file-manager/ui/**/*.ts",
-    "src/file-manager/ui/**/*.tsx",
-    "src/terminal/ui/**/*.ts",
-    "src/terminal/ui/**/*.tsx"
+    "src/modules/files/ui/**/*.ts",
+    "src/modules/files/ui/**/*.tsx",
+    "src/modules/terminal/ui/**/*.ts",
+    "src/modules/terminal/ui/**/*.tsx"
   ]
 }

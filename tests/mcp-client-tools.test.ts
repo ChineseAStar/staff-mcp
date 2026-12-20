@@ -4,7 +4,7 @@ import { InMemoryTransport, McpServer, Server } from "@modelcontextprotocol/serv
 import type { RequestOptions, CallToolResult, ListToolsResult, Tool } from "@modelcontextprotocol/server";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client } from "@modelcontextprotocol/client";
-import { registerMcpClientTools } from "../src/tools/mcp-client-tools.js";
+import { registerMcpClientTools } from "../src/modules/mcp-sessions/tools.js";
 
 const instructions = "Use workspace paths.\nPreserve original file content.";
 const readTool: Tool = {

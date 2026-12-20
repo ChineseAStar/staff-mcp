@@ -2,7 +2,7 @@ import {
     applyTheme,
     loadThemeFonts,
     watchFontSlices,
-} from '../../apps/ui/theme';
+} from '../../../apps/ui/theme';
 import type { HostDropEvent } from './host-file-drop';
 
 export interface Lifecycle {

@@ -6,15 +6,15 @@ import type {
     ChannelOpen,
     ChannelReceiver,
     DataChannel,
-} from '../data/types.js';
-import { FileCore } from '../file-manager/file-core.js';
+} from '../../data/types.js';
+import { FileCore } from '../files/file-core.js';
 import {
     TERMINAL,
     LEASE_MS,
     MAX_RECORDS,
     RECORD_TTL_MS,
     extensionError,
-} from '../extensions/protocol.js';
+} from '../../extensions/protocol.js';
 import { TerminalStartupError } from './pty.js';
 import { TerminalStore, RETAINED_FOR_MS } from './store.js';
 import type { StoredTerminal, TerminalAttachment } from './store.js';

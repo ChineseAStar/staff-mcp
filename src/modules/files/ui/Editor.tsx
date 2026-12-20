@@ -4,7 +4,7 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { syntaxHighlighting } from '@codemirror/language';
 import { indentWithTab } from '@codemirror/commands';
-import { subscribeTheme } from '../../apps/ui/theme';
+import { subscribeTheme } from '../../../apps/ui/theme';
 import { language } from './languages';
 import { syntax } from './syntax';
 

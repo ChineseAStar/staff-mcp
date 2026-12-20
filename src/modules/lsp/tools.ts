@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { SecurityManager } from "../security.js";
-import { lspManager } from "../lsp/manager.js";
+import { SecurityManager } from "../../security.js";
+import { lspManager } from "./manager.js";
 import * as path from "path";
 
 import { fileURLToPath } from "url";

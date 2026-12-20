@@ -6,12 +6,12 @@ import * as readline from "readline";
 import { createReadStream } from "fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { SecurityManager } from "../security.js";
-import { CHARACTER_LIMIT, SEARCH_MAX_COLUMNS, SEARCH_MAX_MATCHES, SEARCH_EXEC_MAX_BUFFER, IMAGE_SIZE_LIMIT, FILE_SNIFF_SIZE, IMAGE_EXTENSIONS, sniffImageMime, isBinaryFile } from "../constants.js";
-import { ensureRipgrep } from "../utils/tool-utils.js";
-import { enqueueFileWrite, atomicWriteFile } from "../utils/file-write-queue.js";
+import { SecurityManager } from "../../security.js";
+import { CHARACTER_LIMIT, SEARCH_MAX_COLUMNS, SEARCH_MAX_MATCHES, SEARCH_EXEC_MAX_BUFFER, IMAGE_SIZE_LIMIT, FILE_SNIFF_SIZE, IMAGE_EXTENSIONS, sniffImageMime, isBinaryFile } from "../../constants.js";
+import { ensureRipgrep } from "../../utils/tool-utils.js";
+import { enqueueFileWrite, atomicWriteFile } from "../../utils/file-write-queue.js";
 
-import type { FileCore } from "../file-manager/file-core.js";
+import type { FileCore } from "./file-core.js";
 
 const execAsync = promisify(exec);
 

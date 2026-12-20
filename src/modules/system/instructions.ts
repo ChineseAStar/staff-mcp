@@ -1,8 +1,8 @@
 import * as os from "os";
 import * as path from "path";
 import * as fs from "fs";
-import { SecurityManager } from "../security.js";
-import { getWorkspaceArtifactPolicy } from "../policies/workspace-artifact-policy.js";
+import { SecurityManager } from "../../security.js";
+import { getWorkspaceArtifactPolicy } from "../../policies/workspace-artifact-policy.js";
 
 export interface McpInstructionOptions {
   enableLsp?: boolean;

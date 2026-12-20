@@ -18,12 +18,12 @@ import {
     LEASE_MS,
     MAX_RECORDS,
     RECORD_TTL_MS,
-} from '../extensions/protocol.js';
+} from '../../extensions/protocol.js';
 import type {
     ChannelOpen,
     ChannelReceiver,
     DataChannel,
-} from '../data/types.js';
+} from '../../data/types.js';
 
 export interface PrepareParams {
     operationId: string;
