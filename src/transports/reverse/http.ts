@@ -1,5 +1,7 @@
-import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
+import { Agent, ProxyAgent, WebSocket, fetch as undiciFetch } from 'undici';
+import { REVERSE_WS_FRAME_LIMIT, REVERSE_WS_PROTOCOL } from './WsFrames.js';
 import type { Dispatcher } from 'undici';
+import type { Duplex } from 'node:stream';
 import { checkServerIdentity } from 'node:tls';
 import { selectProxyForOrigin } from '../../utils/proxy.js';
 
@@ -65,7 +67,7 @@ export function createReverseHttp(
                 certificate,
             ),
     };
-    let dispatcher: Agent | ProxyAgent;
+    let proxyOptions: ProxyAgent.Options | undefined;
     if (proxy) {
         const address = new URL(proxy);
         const token =
@@ -77,15 +79,18 @@ export function createReverseHttp(
                 : undefined;
         address.username = '';
         address.password = '';
-        dispatcher = new ProxyAgent({
+        proxyOptions = {
             uri: address.href,
             token,
             requestTls: tls,
             proxyTls: { rejectUnauthorized: true },
-        });
-    } else {
-        dispatcher = new Agent({ connect: tls });
+        };
     }
+    const dispatcher = proxyOptions
+        ? new ProxyAgent(proxyOptions)
+        : new Agent({ connect: tls });
+    let upgraded: Duplex | undefined;
+    let wsAgent: Agent | undefined;
     // Raw data legs are leased streams, not finite HTTP messages. In
     // particular PUT responds at EOF, while a proxy may hold GET headers until
     // the first byte. The separate ready handshake bounds attachment. Keep control
@@ -124,8 +129,49 @@ export function createReverseHttp(
             return response as unknown as Response;
         };
     return {
+        openWebSocket(headers: Record<string, string>) {
+            const target = new URL(url);
+            target.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            target.pathname += '/ws';
+            // ProxyAgent does not expose WebSocket limits to the parser. Apply
+            // them on an outer Agent, never lending it the DATA pool to close.
+            wsAgent = new Agent({
+                connect: tls,
+                webSocket: { maxPayloadSize: REVERSE_WS_FRAME_LIMIT },
+                ...(proxyOptions && {
+                    factory: () => new ProxyAgent(proxyOptions),
+                }),
+            });
+            const control = wsAgent.compose(
+                (dispatch) => (options, handler) => {
+                    // Upgraded sockets leave the pool. Retain ownership for this attempt
+                    // even if the peer never answers a WebSocket close frame.
+                    const upgrade = handler.onRequestUpgrade!.bind(handler);
+                    handler.onRequestUpgrade = (
+                        controller,
+                        status,
+                        response,
+                        socket,
+                    ) => {
+                        upgraded = socket;
+                        upgrade(controller, status, response, socket);
+                        if (signal.aborted) socket.destroy();
+                    };
+                    return dispatch(options, handler);
+                },
+            );
+            return new WebSocket(target, {
+                headers,
+                protocols: [REVERSE_WS_PROTOCOL],
+                dispatcher: control,
+            });
+        },
         fetch: requestWith(dispatcher),
         dataFetch: requestWith(dataDispatcher),
-        close: () => dispatcher.destroy(),
+        async close() {
+            upgraded?.destroy();
+            await wsAgent?.destroy();
+            await dispatcher.destroy();
+        },
     };
 }

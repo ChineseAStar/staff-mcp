@@ -134,10 +134,15 @@ program
         'HTTP(S) Web reverse endpoint (e.g. https://web.example/api/mcp/reverse)',
     )
     .option('--rt, --reverse-token <token>', 'Security token for Reverse MCP')
+    .addOption(
+        new Option('--reverse-transport <type>', 'Reverse control transport')
+            .choices(['ws', 'sse'])
+            .default('sse'),
+    )
     .option('--rn, --reverse-name <name>', 'Server name for Reverse MCP')
     .option(
         '--reverse-connect-timeout <ms>',
-        'SSE connection timeout (0 disables it)',
+        'Reverse connection timeout (0 disables it)',
         (value) => milliseconds(value, 0),
         15000,
     )
@@ -149,7 +154,7 @@ program
     )
     .option(
         '--reverse-read-timeout <ms>',
-        'SSE heartbeat read timeout, independent of tool duration',
+        'Reverse heartbeat read timeout, independent of tool duration',
         (value) => milliseconds(value),
         45000,
     )
@@ -392,6 +397,7 @@ program
             dockerArgs.push('-t', options.transport);
 
             if (options.transport === 'reverse') {
+                dockerArgs.push('--reverse-transport', options.reverseTransport);
                 if (options.reverseUrl)
                     dockerArgs.push('--ru', options.reverseUrl);
                 if (options.reverseToken)
@@ -543,6 +549,7 @@ program
                         options.reverseName,
                         {
                             proxy: options.proxy,
+                            transport: options.reverseTransport,
                             connectTimeout: options.reverseConnectTimeout,
                             initializationTimeout:
                                 options.reverseInitializationTimeout,

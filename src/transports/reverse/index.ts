@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configureExtensionData } from '../../extensions/runtime.js';
 import { HttpDataSession } from '../../data/HttpDataSession.js';
+import { ReverseWsTransport } from './WsTransport.js';
 import { ReverseSseTransport } from './SseTransport.js';
 import {
     createReverseHttp,
@@ -14,6 +15,7 @@ import {
 export { reverseProxyUrl, validateReverseUrl } from './http.js';
 
 export interface ReverseServerOptions {
+    transport?: 'sse' | 'ws';
     proxy?: string;
     connectTimeout?: number;
     initializationTimeout?: number;
@@ -62,7 +64,8 @@ export async function startReverseServer(
             'Explicit HTTP reverse control uses plaintext; use HTTPS on untrusted networks.',
         );
     const abort = new AbortController();
-    let active: ReverseSseTransport | undefined;
+    const protocol = options.transport ?? 'sse';
+    let active: ReverseSseTransport | ReverseWsTransport | undefined;
     let factoryClosing: Promise<void> | undefined;
     const closeFactory = () =>
         (factoryClosing ??= (async () => {
@@ -87,19 +90,31 @@ export async function startReverseServer(
                 once: true,
             });
             const http = createReverseHttp(url, proxy, attempt.signal);
-            const transport = new ReverseSseTransport(
-                url,
-                {
-                    Authorization: `Bearer ${token}`,
-                    'X-MCP-Server-Name': name,
-                },
-                http.fetch,
+            const headers = {
+                Authorization: `Bearer ${token}`,
+                'X-MCP-Server-Name': name,
+            };
+            const timeouts = [
                 options.connectTimeout,
                 options.heartbeat?.readTimeout,
-            );
-            transport.ondiagnostic = (detail) => {
-                log.warn(`Slow control POST: ${JSON.stringify(detail)}`);
-            };
+            ] as const;
+            const transport =
+                protocol === 'ws'
+                    ? new ReverseWsTransport(
+                          () => http.openWebSocket(headers),
+                          ...timeouts,
+                      )
+                    : new ReverseSseTransport(
+                          url,
+                          headers,
+                          http.fetch,
+                          ...timeouts,
+                      );
+            if (transport instanceof ReverseSseTransport) {
+                transport.ondiagnostic = (detail) => {
+                    log.warn(`Slow control POST: ${JSON.stringify(detail)}`);
+                };
+            }
             const closeTransport = transport.close.bind(transport);
             transport.close = () => {
                 controlClosing = true;
@@ -219,7 +234,9 @@ export async function startReverseServer(
                                 return;
                             initializedAt = performance.now();
                             clearTimeout(initializationTimer);
-                            log.info('MCP ready on a new SSE session.');
+                            log.info(
+                                `MCP ready on a new ${protocol.toUpperCase()} session.`,
+                            );
                         };
                         const previousInitialized = server.server.oninitialized;
                         server.server.oninitialized = () => {

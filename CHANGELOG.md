@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 — 2026-12-21
+
+- Add opt-in reverse WebSocket control (`--reverse-transport ws`) on compatible chat-ai hosts, with bounded chunks and priority for small liveness probes. Files/Terminal keep HTTP DATA v1. Upgrade the host and enable WebSocket forwarding first. Existing commands still use SSE. Reconnects never replay operations.
+
 ## 2.3.0 — 2026-12-21
 
 - Upgrade MCP SDK to 2.6 and support negotiated Tasks. **Command API change:** use `waitMs` rather than `timeout` on `execute_command`; use `read_command`, `stop_command` and `list_commands` instead of `manage_background_task`. Reconnect clients and refresh tool definitions after upgrading.

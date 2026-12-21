@@ -8,7 +8,7 @@ It provides secure file management, shell execution, LSP-powered code intelligen
 
 ---
 
-## SDK and protocol compatibility — 2.3.0
+## SDK and protocol compatibility — 2.4.0
 
 This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
 
@@ -20,6 +20,8 @@ This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2).
 - Tools keep complete, guarded pagination and per-call output validation through public SDK APIs. File commit/status, cancellation, existing file/PTY leases and no-replay rules are unchanged; DATA2 adds its separate business-binding lease. Standard Skills publication uses the official SDK Skills extension (Beta); legacy `skill`, `read_skill_file` and prompts remain available. The compatible host advertises authorized skill names, descriptions and sources before the first model request and loads content through two read-only built-ins.
 
 ## Compatibility and coordinated upgrades
+
+**Version 2.4.0:** reverse adds `--reverse-transport ws`. Upgrade chat-ai and enable WebSocket forwarding first. Existing commands still use SSE + POST; omit the flag or specify `sse` to roll back.
 
 **Version 2.3.0:** `execute_command` uses `waitMs` instead of `timeout`. Replace `manage_background_task` with `read_command`, `stop_command` and `list_commands`. Reconnect and rediscover tools after upgrading. File, search and directory reads now support bounded pages.
 
@@ -62,7 +64,7 @@ Standard stdio/Streamable HTTP tools, resources and prompts remain supported. Ex
 This release requires no persistent-data migration.
 
 1. Finish in-flight operations and back up your normal configuration; no data conversion is needed.
-2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.3.0, coordinating downtime for reverse connections.
+2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.4.0, coordinating downtime for reverse connections.
 3. Reconnect MCP, reopen Apps and explicitly enable only the extensions you want.
 
 See [CHANGELOG](CHANGELOG.md) for the release summary.
@@ -134,10 +136,10 @@ Add the following to your `claude_desktop_config.json`:
 ```
 
 ### 4. Reverse MCP Mode (Intranet Penetration)
-Connect outward from behind NAT/firewalls to chat-ai's existing Web entrypoint, without an inbound listener on staff. Control uses SSE + POST; remote-initiated raw HTTP GET/PUT carries file/terminal bytes on that same Web port. chat-ai provides the current session data path, which staff resolves against the existing `--ru` origin; no public-origin environment variable on chat-ai is required. Reconnect creates fresh sessions and never replays tool calls, transfer handles or terminal input.
+Connect outward from behind NAT/firewalls to chat-ai's existing Web entrypoint, without an inbound listener on staff. Control uses WebSocket or SSE + POST; remote-initiated raw HTTP GET/PUT carries file/terminal bytes on that same Web port. chat-ai provides the current session data path, which staff resolves against the existing `--ru` origin; no public-origin environment variable on chat-ai is required. Reconnect creates fresh sessions and never replays tool calls, transfer handles or terminal input.
 
 ```bash
-node /path/to/staff-mcp/dist/src/index.js -t reverse \
+node /path/to/staff-mcp/dist/src/index.js -t reverse --reverse-transport ws \
   --ru https://chat.example.com/api/mcp/reverse \
   --rt your_secure_token_here \
   --rn my-workstation
@@ -183,20 +185,21 @@ protect the token in transit. This is a shared server token, not an OAuth flow.
 
 The authoritative custom protocol is `chat-ai/docs/protocol/README.md` at the compatible host version specified above. chat-ai, staff-mcp and third parties can implement it independently; no extension SDK is required. The official SDK owns standard MCP protocol handling; ordinary tools/resources/prompts retain their business behavior and permissions. There is no old FTE chunk or WS fallback, and no chat database migration.
 
-Reverse GETs `<base>/sse` with `Authorization: Bearer <token>` and `X-MCP-Server-Name`; an SSE endpoint event supplies the POST message URL. SSE message events contain ordinary MCP JSON-RPC, not a private envelope. Explicit HTTP and HTTPS are accepted; HTTP logs one plaintext warning per start and does not protect tokens or payloads. Use HTTPS on untrusted networks; HTTPS verifies CA and target identity without automatic downgrade. The configured base URL has no credentials, query or fragment. No WebSocket upgrade, gateway process, launcher or private host leg is required. SDK initialization, data-session readiness and current user authorization remain separate checks; short-lived connections do not reset exponential backoff.
+`--ru` is an HTTP(S) base without credentials, query or fragment. Both control modes send `Authorization: Bearer <token>` and `X-MCP-Server-Name`. Use HTTPS on untrusted networks; HTTP/WS is plaintext. No redirects, automatic protocol fallback or request replay.
 
-Only responses to recognized inbound standard MCP `ping` requests use a separate bounded POST send lane. All other POSTs remain FIFO; no request/input replay, protocol version change or extra flag is added, and timeouts are not extended. Slow-send diagnostics distinguish queue wait from POST elapsed time using metadata only, never tokens, URLs or bodies. The host also records App resource-read timing and byte-count metadata.
+- `ws`: upgrade `<base>/ws` (WSS for HTTPS) with subprotocol `mcp-reverse.v1`. The initial text message pairs the session. Large messages use 16 KiB chunks with four outstanding chunks per direction. Small liveness probes have priority. Files and Terminal still use HTTP DATA v1 on the same origin.
+- `sse` (default): GET `<base>/sse` and return JSON-RPC via POST to the endpoint from the SSE stream. Replies to recognized `ping` and `server/discover` probes have a separate bounded queue.
 
 Optional CLI timeouts (milliseconds, forwarded in Docker mode):
 
-- `--reverse-connect-timeout`: 15000; 0 disables only the SSE connection deadline.
-- `--reverse-initialization-timeout`: 15000; must be positive. Starts after the SSE connection and endpoint are established, not while waiting to connect; remains active when the connection deadline is disabled.
+- `--reverse-connect-timeout`: 15000; 0 disables only the control connection deadline.
+- `--reverse-initialization-timeout`: 15000; must be positive. Starts after the control connection is paired, not while waiting to connect; remains active when the connection deadline is disabled.
 - `--reverse-read-timeout`: 45000; heartbeat liveness, not tool execution duration.
 - `--reverse-stable-time`: 30000; stable lifetime before retry reset (0 resets immediately).
 
 `skill` / `read_skill_file` continue returning `_meta: { persistent: true }`. chat-ai consumes this host metadata hint, not `structuredContent.persistent`; it is not an MCP storage option. This does not relax the new reverse/extension compatibility requirement or change Chat8/schema9/format7/share protocol2.
 
-The two reverse transport sources (`src/transports/reverse/SseTransport.ts` and chat-ai's `ReverseSseTransport.ts`) can later be extracted into MCP Client (host)/Server (remote) SDKs: SDK/standard-library imports plus injected URL/endpoint, headers and fetch, with transparent JSON-RPC and no data-protocol interception. No SDK package is being split out now. `src/transports/reverse/http.ts` (Undici/TLS/proxy policy), `src/transports/reverse/index.ts` (server factory, extension/data setup, initialization and reconnect backoff), and host Web auth/management stay in integration, outside the pure transport boundary. The endpoint uses `session`, with no old `sessionId` compatibility or replay.
+In `src/transports/reverse/`, `WsTransport.ts` and `SseTransport.ts` implement SDK transports, `http.ts` owns TLS and proxy policy, and `index.ts` manages reconnects and DATA sessions.
 
 ## 🛠️ Core Capabilities
 
@@ -357,6 +360,7 @@ Stdio, reverse and legacy HTTP isolate commands by connection and clean up proce
 | `-p, --port` | Port for HTTP server | `3000` |
 | `-h, --host` | Host for HTTP server | `127.0.0.1` |
 | `--ht, --http-token` | Optional bearer token for HTTP transport | `undefined` (no authentication) |
+| `--reverse-transport` | Reverse control: `ws` or `sse` | `sse` |
 | `--ru, --reverse-url` | Explicit HTTP(S) Web `/api/mcp/reverse` base endpoint | `undefined` |
 | `--rt, --reverse-token` | Security token for Reverse MCP | `undefined` |
 | `--rn, --reverse-name` | Server name for Reverse MCP | `undefined` |
@@ -367,7 +371,7 @@ Stdio, reverse and legacy HTTP isolate commands by connection and clean up proce
 
 staff-mcp configures its Undici HTTP clients from `HTTP_PROXY` / `HTTPS_PROXY` (and lowercase equivalents), with `NO_PROXY` matching for exact hosts/IPs, domain suffixes, `*`, host:port and IPv4/IPv6 CIDRs. Explicit `--proxy` takes precedence for those clients and reverse connections, bypassing `NO_PROXY`.
 
-Reverse control and data share an injected Undici HTTP pool. Without explicit `--proxy`, `selectProxyForOrigin` selects HTTP(S) environment proxies and applies target `NO_PROXY`; HTTPS uses `HTTPS_PROXY` with `HTTP_PROXY` fallback, including lowercase variants. An explicit proxy overrides that selection. Proxy and target certificate verification remain enabled and redirects are not followed. This does not replace proxy authentication, CA trust, DNS or target reachability. Validate corporate WAN streaming/SSE and cancellation in the target network; local results do not establish that path's availability.
+Reverse control and DATA use the same Undici proxy and TLS policy; the WebSocket has a separate lifecycle. Without explicit `--proxy`, `selectProxyForOrigin` selects HTTP(S) environment proxies and applies target `NO_PROXY`; HTTPS uses `HTTPS_PROXY` with `HTTP_PROXY` fallback, including lowercase variants. An explicit proxy overrides that selection. Proxy and target certificate verification remain enabled and redirects are not followed. This does not replace proxy authentication, CA trust, DNS or target reachability. Validate corporate WAN WebSocket, streaming/SSE and cancellation in the target network; local results do not establish that path's availability.
 
 In `--docker` mode the HTTP-client and reverse proxy settings are evaluated inside the container; Docker environment injection or explicit `--proxy` can supply them. For TLS interception, `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` adds trust rather than disabling certificate verification; certificate files must be visible inside the container, and native ABI/libc compatibility remains a deployment requirement.
 
