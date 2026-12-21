@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.2 — 2026-12-21
+
+- Publish the WebSocket-only reverse client from 2.4.1 as the default npm release. No runtime changes.
+
 ## 2.4.1 — 2026-12-21
 
 - Reverse now uses WebSocket only. Upgrade chat-ai and enable WebSocket forwarding before restarting clients. Existing `--reverse-transport ws` commands still work. For an SSE-only host pin `staff-mcp@2.4.0` and omit the flag. HTTP DATA, direct HTTP and stdio are unchanged.
