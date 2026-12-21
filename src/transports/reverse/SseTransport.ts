@@ -1,9 +1,9 @@
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
+import { ControlMessages, MESSAGE_LIMIT } from '../ControlMessages.js';
 import { livenessRequest } from '../liveness.js';
 import type { Transport, JSONRPCMessage } from '@modelcontextprotocol/server';
 
-const MESSAGE_LIMIT = 4 * 1024 * 1024;
-const QUEUE_LIMIT = 8 * 1024 * 1024;
+const QUEUE_LIMIT = 32 * 1024 * 1024;
 const LIVENESS_LIMIT = 32;
 const SLOW_POST_MS = 1000;
 const DIAGNOSTIC_INTERVAL_MS = 10000;
@@ -70,6 +70,7 @@ export class ReverseSseTransport implements Transport {
     private stopped = false;
     private started = false;
     private endpoint?: URL;
+    private readonly messages = new ControlMessages('reverse');
     private queue = Promise.resolve();
     private queuedBytes = 0;
     private livenessQueue = Promise.resolve();
@@ -163,8 +164,15 @@ export class ReverseSseTransport implements Transport {
         const completeLine = () => {
             if (line === '') {
                 if (data.length) {
+                    const payload = data.join('\n');
+                    const bytes = Buffer.byteLength(payload);
+                    if (bytes > MESSAGE_LIMIT)
+                        throw new ControlFailure({
+                            reason: 'sse-too-large',
+                            bytes,
+                        });
                     try {
-                        this.event(event, data.join('\n'));
+                        this.event(event, payload);
                     } catch {
                         throw new ControlFailure({
                             reason: 'sse-invalid-event',
@@ -189,21 +197,21 @@ export class ReverseSseTransport implements Transport {
             const part = await this.reader.read();
             if (part.done) throw new ControlFailure({ reason: 'sse-ended' });
             const text = decoder.decode(part.value, { stream: true });
-            // Bound complete and partial events before they can grow an unbounded JSON buffer.
-            for (const character of text) {
-                if (afterCR && character === '\n') {
+            // Count UTF-8 bytes in runs, not one rope node per Base64 character.
+            for (const [fragment] of text.matchAll(/[^\r\n]+|[\r\n]/g)) {
+                if (afterCR && fragment === '\n') {
                     afterCR = false;
                     continue;
                 }
-                afterCR = character === '\r';
-                blockBytes += Buffer.byteLength(character);
+                afterCR = fragment === '\r';
+                blockBytes += Buffer.byteLength(fragment);
                 if (blockBytes > MESSAGE_LIMIT + 1024)
                     throw new ControlFailure({
                         reason: 'sse-too-large',
                         bytes: blockBytes,
                     });
-                if (character === '\r' || character === '\n') completeLine();
-                else line += character;
+                if (fragment === '\r' || fragment === '\n') completeLine();
+                else line += fragment;
             }
         }
     }
@@ -266,6 +274,7 @@ export class ReverseSseTransport implements Transport {
             if (typeof id === 'string' || typeof id === 'number')
                 this.takeProbe(id);
         }
+        this.messages.receive(message);
         this.onmessage?.(message);
     }
 
@@ -280,16 +289,12 @@ export class ReverseSseTransport implements Transport {
     async send(message: JSONRPCMessage): Promise<void> {
         if (this.stopped || !this.endpoint)
             throw new Error('Reverse transport unavailable');
-        const body = JSON.stringify(message);
-        const bytes = Buffer.byteLength(body);
+        const { body, bytes } = this.messages.encode(message);
         // Only responses to admitted inbound read-only probes bypass the control FIFO.
         // Delete synchronously: a second response with the same ID is ordinary.
-        const probe =
-            !('method' in message) &&
-            message.id !== undefined &&
-            this.takeProbe(message.id);
+        const responseId = 'method' in message ? undefined : message.id;
+        const probe = responseId !== undefined && this.takeProbe(responseId);
         if (
-            bytes > MESSAGE_LIMIT ||
             this.queuedBytes + bytes > QUEUE_LIMIT ||
             (probe && this.queuedProbes >= LIVENESS_LIMIT)
         ) {
@@ -305,19 +310,21 @@ export class ReverseSseTransport implements Transport {
             const startedAt = performance.now();
             const queuedMs = Math.round(startedAt - enqueuedAt);
             try {
-                const response = await this.fetch(this.endpoint!, {
-                    method: 'POST',
-                    headers: {
-                        ...this.headers,
-                        'Content-Type': 'application/json',
-                    },
-                    body,
-                    signal: this.abort.signal,
-                    redirect: 'manual',
-                });
-                const status = response.status;
-                await response.body?.cancel();
-                if (this.stopped) throw new Error('Reverse transport closed');
+                let status = await this.post(body);
+                // A proxy can enforce a smaller body limit. Never replay the result
+                // or retry ambiguous failures; only send a smaller error on explicit 413.
+                if (status === 413 && responseId !== undefined) {
+                    const error = JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: responseId,
+                        error: {
+                            code: -32603,
+                            message: 'MCP response too large (HTTP 413)',
+                        },
+                    });
+                    if (Buffer.byteLength(error) < bytes)
+                        status = await this.post(error);
+                }
                 const elapsedMs = Math.round(performance.now() - startedAt);
                 if (status !== 202) {
                     throw new ControlFailure({
@@ -378,6 +385,22 @@ export class ReverseSseTransport implements Transport {
             this.queuedBytes -= bytes;
             if (probe) this.queuedProbes--;
         }
+    }
+
+    private async post(body: string): Promise<number> {
+        const response = await this.fetch(this.endpoint!, {
+            method: 'POST',
+            headers: {
+                ...this.headers,
+                'Content-Type': 'application/json',
+            },
+            body,
+            signal: this.abort.signal,
+            redirect: 'manual',
+        });
+        await response.body?.cancel();
+        if (this.stopped) throw new Error('Reverse transport closed');
+        return response.status;
     }
 
     private armReadTimeout(): void {

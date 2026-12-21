@@ -9,6 +9,7 @@ import {
 import { configureExtensionData } from '../extensions/runtime.js';
 import { registerServerCleanup } from '../utils/server-lifecycle.js';
 import { serveConnection } from './serveConnection.js';
+import { STDIO_BUFFER_SIZE } from './ControlMessages.js';
 
 export function redirectStdioLogsToStderr(): void {
     // MCP stdio reserves stdout for JSON-RPC frames.
@@ -16,7 +17,11 @@ export function redirectStdioLogsToStderr(): void {
 }
 
 export async function startStdioServer(serverFactory: ServerFactory) {
-    const transport = new FifoTransport(new StdioServerTransport());
+    const transport = new FifoTransport(
+        new StdioServerTransport(process.stdin, process.stdout, {
+            maxBufferSize: STDIO_BUFFER_SIZE,
+        }),
+    );
     const connection = serveConnection(
         (context) => {
             const server = serverFactory(context);

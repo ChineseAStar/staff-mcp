@@ -5,5 +5,5 @@ import { commandResult } from '../results.js';
 export async function waitForCommand(command: Command, waitMs: number, signal?: AbortSignal) {
     await command.wait(waitMs - command.elapsedMs, signal);
     if (!command.finished) command.detached = true;
-    return commandResult(command.snapshot(), true);
+    return commandResult(command.initialSnapshot(), true);
 }

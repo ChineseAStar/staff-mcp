@@ -4,6 +4,7 @@ import {
     type TasksExtension,
 } from '@modelcontextprotocol/server/ext/tasks';
 import { z } from 'zod';
+import { CHARACTER_LIMIT } from '../../constants.js';
 import type { SecurityManager } from '../../security.js';
 import { waitForCommand } from './compat/wait.js';
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS, QUICK_WAIT_MS } from './limits.js';
@@ -13,6 +14,8 @@ import { commandResult } from './results.js';
 const _meta = { 'cc.qqxing/commands': 1 };
 const taskId = z.string().min(1);
 const wait = z.number().int().min(0).max(MAX_WAIT_MS);
+const maxChars = z.number().int().positive().max(CHARACTER_LIMIT).optional()
+    .describe('UTF-16 text budget for this response only.');
 const status = z.enum(['running', 'stopping', 'exited', 'stopped', 'spawn_failed']);
 const elapsedMs = z.number().int().nonnegative();
 const state = {
@@ -25,8 +28,10 @@ const outputSchema = z.object({
     ...state,
     taskId,
     output: z.string(),
+    totalChars: z.number().int().nonnegative(),
+    droppedPrefixChars: z.number().int().positive().optional(),
     nextCursor: z.string(),
-    truncated: z.boolean(),
+    truncated: z.literal(true).optional(),
     hasMore: z.boolean().optional(),
 });
 
@@ -41,10 +46,11 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Start a shell command once with host/container permissions. The cwd is checked, not an OS sandbox. A wait limit never kills the process. Only retained commands return a taskId for follow-up. No ID means the result is final. Check exitCode (nonzero means failure); never rerun to check progress.',
+                'Start a non-interactive shell command once with host/container permissions (stdin is closed). The cwd is checked, not an OS sandbox. A wait limit never kills the process. maxChars limits the first page, not the stored log. Only retained commands return a taskId for follow-up. No ID means the result is final. Check exitCode (nonzero means failure); never rerun to check progress.',
             inputSchema: z
                 .object({
                     command: z.string().min(1),
+                    maxChars,
                     cwd: z
                         .string()
                         .optional()
@@ -58,7 +64,7 @@ export function registerCommandTools(
                 .strict(),
             outputSchema: outputSchema.partial({ taskId: true, nextCursor: true }),
         },
-        async ({ command, cwd, waitMs }, ctx) => {
+        async ({ command, cwd, waitMs, maxChars }, ctx) => {
             const { signal, inputResponses, droppedInputResponseKeys, requestState } = ctx.mcpReq;
             signal.throwIfAborted();
             // No command requests client input. A continuation must never rerun a side effect.
@@ -72,10 +78,10 @@ export function registerCommandTools(
                 );
             }
             const useTasks = tasks && declaresTasksExtension(ctx);
-            const task = manager.start(command, security.validateDirectory(cwd ?? '.'));
+            const task = manager.start(command, security.validateDirectory(cwd ?? '.'), maxChars);
             if (!useTasks) return waitForCommand(task, waitMs, signal);
             await task.wait(Math.min(QUICK_WAIT_MS, waitMs) - task.elapsedMs, signal);
-            if (task.finished) return commandResult(task.snapshot(), true);
+            if (task.finished) return commandResult(task.initialSnapshot(), true);
             return tasks.create(ctx, { context: { taskId: task.taskId } });
         },
     );
@@ -85,19 +91,20 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Read a retained command. waitMs defaults to 0; positive waits end on exit (default) or new output (until: "output"). Use nextCursor as cursor for more pages or new output. tail selects recent lines without deleting logs.',
+                'Read from the oldest retained text unless given cursor or tail. Pass nextCursor as cursor for more pages (hasMore) or updates. truncated means maxChars clipped the selection; droppedPrefixChars counts permanent loss. waitMs defaults to 0; positive waits end on exit or, with until:"output", new output.',
             inputSchema: z
                 .object({
                     taskId,
                     waitMs: wait.default(0),
                     until: z.enum(['exit', 'output']).optional(),
                     cursor: z.string().optional(),
+                    maxChars,
                     tail: z
                         .number()
                         .int()
                         .positive()
                         .optional()
-                        .describe('Last N lines within the selected output.'),
+                        .describe('Last N lines instead of forward reading; omit cursor.'),
                 })
                 .strict(),
             outputSchema,
@@ -111,9 +118,11 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Terminate a command process group, not pause it. There is no resume. Check status for confirmation. Repeated stops are safe.',
+                'Terminate a command process group, not pause it. There is no resume. Check status for confirmation. If already finished, returns status only; use read_command for logs.',
             inputSchema: z.object({ taskId }).strict(),
-            outputSchema,
+            outputSchema: outputSchema.partial({ nextCursor: true }).extend({
+                alreadyFinished: z.literal(true).optional(),
+            }),
         },
         async ({ taskId }, ctx) => commandResult(await manager.get(taskId).stop(ctx.mcpReq.signal)),
     );

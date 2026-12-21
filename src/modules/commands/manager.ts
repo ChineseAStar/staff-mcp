@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { CommandLog } from './log.js';
-import { FINISHED_KEEP, FINISHED_TTL_MS, MAX_RUNNING, MAX_WAIT_MS, STOP_GRACE_MS } from './limits.js';
+import {
+    FINISHED_KEEP,
+    FINISHED_LOG_MAX_CHARS,
+    FINISHED_TTL_MS,
+    MAX_RUNNING,
+    MAX_WAIT_MS,
+    RESULT_MAX_CHARS,
+    STOP_GRACE_MS,
+} from './limits.js';
 import { signalGroup, spawnCommand } from './process.js';
 
 export type CommandStatus = 'running' | 'stopping' | 'exited' | 'stopped' | 'spawn_failed';
@@ -9,6 +17,7 @@ export type ReadOptions = {
     until?: 'exit' | 'output';
     cursor?: string;
     tail?: number;
+    maxChars?: number;
 };
 
 export class Command {
@@ -21,8 +30,12 @@ export class Command {
     published = false;
     detached = false;
 
+    get logLength() {
+        return this.log.length;
+    }
+
     get retainResult() {
-        return this.published || this.detached || this.log.needsPaging;
+        return this.published || this.detached || this.log.length > this.initialMaxChars;
     }
 
     private pid?: number;
@@ -32,7 +45,11 @@ export class Command {
     private readonly exitWaiters = new Set<() => void>();
     private readonly outputWaiters = new Set<() => void>();
 
-    constructor(readonly command: string, readonly cwd: string) {}
+    private readonly initialMaxChars: number;
+
+    constructor(readonly command: string, readonly cwd: string, maxChars = RESULT_MAX_CHARS) {
+        this.initialMaxChars = Math.min(maxChars, RESULT_MAX_CHARS);
+    }
 
     get finished() {
         return this.status !== 'running' && this.status !== 'stopping';
@@ -131,21 +148,29 @@ export class Command {
         return { taskId: this.taskId, command: this.command, cwd: this.cwd, ...this.state() };
     }
 
-    snapshot(offset = 0, tail?: number) {
-        const { nextCursor, ...log } = this.log.read(offset, tail);
-        // Fully delivered one-shot commands have already left the manager.
-        const handle = !this.finished || recent.has(this) ? { taskId: this.taskId, nextCursor } : {};
-        return { ...this.state(), ...handle, ...log };
+    // A one-unit launch budget can end before an opening emoji. Return the
+    // handle and an unadvanced cursor, never an error after a side effect.
+    initialSnapshot() {
+        return this.snapshot(0, undefined, this.initialMaxChars);
     }
 
-    async read({ cursor, tail, until = 'output', waitMs = 0 }: ReadOptions, signal?: AbortSignal) {
-        const offset = this.log.offset(cursor);
-        // A cursor may already have unread output. With no cursor a positive
-        // wait observes the next change, then returns the current snapshot.
-        if (until === 'exit' || cursor === this.log.cursor || cursor === undefined) {
+    snapshot(offset = 0, tail?: number, maxChars?: number) {
+        const { nextCursor, ...log } = this.log.read(offset, tail, maxChars);
+        // Fully delivered one-shot commands have already left the manager.
+        const retained = !this.finished || recent.has(this);
+        return { ...this.state(), ...(retained && { taskId: this.taskId, nextCursor }), ...log };
+    }
+
+    async read({ cursor, tail, maxChars, until = 'output', waitMs = 0 }: ReadOptions, signal?: AbortSignal) {
+        if (cursor !== undefined && tail !== undefined) throw new Error('Use either cursor or tail.');
+        // Validate before waiting, then again at delivery: the log can roll during a wait.
+        if (waitMs > 0 && (until === 'exit' || cursor === this.log.cursor || cursor === undefined)) {
+            if (cursor !== undefined) this.log.offset(cursor);
             await this.wait(waitMs, signal, until === 'output');
         }
-        return this.snapshot(offset, tail);
+        const page = this.snapshot(this.log.offset(cursor), tail, maxChars);
+        if (page.truncated && !page.output) throw new Error('Increase maxChars to at least 2 to read this character.');
+        return page;
     }
 
     requestStop() {
@@ -163,6 +188,16 @@ export class Command {
     }
 
     async stop(signal?: AbortSignal) {
+        if (this.finished) {
+            // No signal was sent. Leave the log and the reader's cursor untouched.
+            return {
+                ...this.state(),
+                taskId: this.taskId,
+                ...this.log.counts,
+                alreadyFinished: true as const,
+                output: '',
+            };
+        }
         this.requestStop();
         await this.wait(STOP_GRACE_MS + 1_000, signal);
         return this.snapshot();
@@ -179,12 +214,12 @@ export class CommandManager {
     private readonly commands = new Map<string, Command>();
     private closing?: Promise<void>;
 
-    start(command: string, cwd: string) {
+    start(command: string, cwd: string, maxChars?: number) {
         if (this.closing) throw new Error('Command owner is closed.');
         if (running >= MAX_RUNNING) {
             throw new Error(`Limit of ${MAX_RUNNING} running commands reached. Check list_commands or wait for a command to finish.`);
         }
-        const task = new Command(command, cwd);
+        const task = new Command(command, cwd, maxChars);
         this.commands.set(task.taskId, task);
         running++;
         task.start(() => {
@@ -200,7 +235,14 @@ export class CommandManager {
             };
             const timer = setTimeout(expire, FINISHED_TTL_MS).unref();
             recent.set(task, expire);
-            if (recent.size > FINISHED_KEEP) recent.values().next().value?.();
+            // Running commands have their own full allowance. Count only retained history.
+            let chars = 0;
+            for (const command of recent.keys()) chars += command.logLength;
+            for (const [oldest, evict] of recent) {
+                if (recent.size <= FINISHED_KEEP && chars <= FINISHED_LOG_MAX_CHARS) break;
+                chars -= oldest.logLength;
+                evict();
+            }
         });
         return task;
     }

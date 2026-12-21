@@ -44,7 +44,7 @@ export function commandTasks(manager: CommandManager) {
             if (!task.finished) return { ...base, status: 'working', statusMessage: task.status };
             if (task.status === 'stopped') return { ...base, status: 'cancelled' };
             // Nonzero exit and spawn failures are tool errors, not JSON-RPC failures.
-            return { ...base, status: 'completed', result: commandResult(task.snapshot(), true) };
+            return { ...base, status: 'completed', result: commandResult(task.initialSnapshot(), true) };
         },
         async cancel(id, access) {
             const task = lookup(id, access);

@@ -315,14 +315,18 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 
 | 工具 | 行为 |
 | --- | --- |
-| `execute_command(command, cwd?, waitMs?)` | 只启动一次。默认等待 10000 ms，最多 1800000 ms；0 立即后台。等待结束不杀进程。工作目录和 shell 初始化规则不变。 |
-| `read_command(taskId, waitMs?, until?, cursor?, tail?)` | 默认 `waitMs:0` 立即读取，供宿主轮询。正值按 `until:"exit"`（默认，等待结束）或 `"output"`（新输出或结束）等待。用上次 `nextCursor` 增量读取，省略则取当前日志；`tail` 仅选取最后 N 行，不清除缓存。 |
-| `stop_command(taskId)` | 幂等停止进程组。POSIX 先发 TERM，必要时升级为 KILL；Windows 使用 `taskkill /T /F`。结束后仍可读日志。 |
+| `execute_command(command, cwd?, waitMs?, maxChars?)` | 只启动一次。默认等待 10000 ms，最多 1800000 ms；0 立即后台。等待结束不杀进程。非交互式执行，标准输入关闭，工作目录须存在且可访问。 |
+| `read_command(taskId, waitMs?, until?, cursor?, tail?, maxChars?)` | 默认 `waitMs:0` 立即读取，供宿主轮询。正值按 `until:"exit"`（默认，等待结束）或 `"output"`（新输出或结束）等待。用上次 `nextCursor` 增量读取，省略则取当前日志；`tail` 仅选取最后 N 行，不清除缓存。 |
+| `stop_command(taskId)` | 幂等停止进程组。POSIX 先发 TERM，必要时升级为 KILL；Windows 使用 `taskkill /T /F`。若已结束，返回 `alreadyFinished:true`，不发信号、不重复日志；用 `read_command` 读取日志。 |
 | `list_commands(status?)` | 默认 `running`；`running` 包含正在停止的命令，`finished` 仅列终态。返回 `{commands:[{taskId,status,command,cwd,exitCode,signal,elapsedMs}]}`。 |
 
-现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId?,status,exitCode,signal,elapsedMs,output,nextCursor?,truncated}`。仅仍可追踪的结果返回 `taskId` 和 `nextCursor`；任务列表不是完整执行历史，停止不是暂停，不能恢复。状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令，日志滚动、行数或单次输出上限造成省略时 `truncated:true`。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。`tail` 则按要求跳过更早内容。
+现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId?,status,exitCode,signal,elapsedMs,totalChars,droppedPrefixChars?,output,nextCursor?,truncated?,hasMore?}`。仅仍可追踪的结果返回 `taskId` 和 `nextCursor`；任务列表不是完整执行历史，停止不是暂停，不能恢复。状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令。传入过期游标会报错，不会重复返回正文。省略 `cursor` 即可从最早保留的位置重新读取。仅当所选正文因单页容量不足而被截短时才返回 `truncated:true`。`tail` 按行选取末尾，不能同时传 `cursor`；两者都不传时从最早保留的位置开始。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。
 
-每个 Staff 进程最多同时运行或停止中 32 条命令，满额拒绝新命令。后台任务及需分页的结果在内存中最多保留最近 100 条，完成后最长 1 小时，连接清理时可提前释放。同步完整返回的结果不挤占名额。各连接共享容量但不共享查询权限。
+每个 Staff 进程同时运行或正在停止的命令合计最多 32 条，满额拒绝新命令。每条命令保留最近 500,000 个 UTF-16 码元的日志，不受写入次数影响。`totalChars` 为累计输出量，仅在发生淘汰时返回 `droppedPrefixChars`，表示已永久淘汰的前缀长度，不含分页和 `tail` 主动跳过的内容。单页 50,000 个码元包含元数据预留空间。`maxChars` 只限制本次返回。`execute_command` 可指定较小的首屏，不会影响后续 `read_command` 的读取量。
+
+`read_file` 可用 `maxChars` 限定文本量，正文不带行号标题。仅在还有后续内容时，末行 `[Page]` 给出同一路径的续读参数。`list_dir` 和 `search_workspace` 可传 `limit`（最多 1,000 个条目或 500 条匹配），末行 `[Page]` 在 `hasMore:true` 时给出下一页的 `offset`，空页和末页明确标记 `hasMore:false`。每页同时受 50,000 个码元总上限约束。
+
+已完成的后台任务及需分页的结果单独占用历史容量，内存中最多保留 100 条，日志合计不超过 16,000,000 个 UTF-16 码元。超过任一上限时，优先淘汰最早完成的结果。结果在完成后最多保留 1 小时，连接清理时可提前释放。同步完整返回的结果不挤占名额。各连接共享容量但不共享查询权限。
 
 stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组。现代 HTTP 按监听器和已验证身份跨请求共享，不依赖 DATA2、会话头或客户端自报身份；当前共享 token 对应一个身份，未鉴权时所有调用者共享公共范围。需要用户隔离时请使用独立端点和 OS 权限。取消等待或丢失响应不代表进程未启动；先列出并读取命令，不要重新执行。每次新的执行请求都可能产生新的副作用。
 

@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { SHELL_INIT_COMMAND, shellInitPath } from '../../shell-init.js';
 
 const windows = process.platform === 'win32';
@@ -29,6 +29,20 @@ export function signalGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL') {
 }
 
 export function spawnCommand(command: string, cwd: string): ChildProcess {
+    // spawn reports ENOENT against the shell even when only its cwd is missing.
+    // The caller has already resolved and authorized this path.
+    let dir;
+    try {
+        dir = statSync(cwd);
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') throw new Error('Invalid cwd: working directory does not exist.');
+        if (code === 'ENOTDIR') throw new Error('Invalid cwd: a path component is not a directory.');
+        if (code === 'EACCES' || code === 'EPERM') throw new Error('Cannot access cwd: permission denied.');
+        throw error;
+    }
+    if (!dir.isDirectory()) throw new Error('Invalid cwd: expected a directory, got a file.');
+
     const init = shellInitPath();
     const options: SpawnOptions = { cwd, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] };
     const child = init

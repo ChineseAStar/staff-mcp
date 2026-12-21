@@ -3,6 +3,10 @@ import type {
     TransportSendOptions,
     JSONRPCMessage,
 } from '@modelcontextprotocol/server';
+import {
+    ControlMessages,
+    encodeBounded,
+} from '../transports/ControlMessages.js';
 
 interface PendingSend {
     message: JSONRPCMessage;
@@ -11,7 +15,7 @@ interface PendingSend {
     reject: (error: Error) => void;
 }
 
-/** One writer for every SDK message, with no control/data priority or wire changes. */
+/** One writer for every stdio message, with no control/data priority. */
 export class FifoTransport implements Transport {
     onclose?: Transport['onclose'];
     onerror?: Transport['onerror'];
@@ -21,8 +25,29 @@ export class FifoTransport implements Transport {
     private scheduled?: ReturnType<typeof setImmediate>;
     private stopped = false;
 
+    private readonly messages = new ControlMessages('stdio');
+
     constructor(private readonly raw: Transport) {
-        raw.onmessage = (message, extra) => this.onmessage?.(message, extra);
+        raw.onmessage = (message, extra) => {
+            let checked: JSONRPCMessage;
+            try {
+                checked = encodeBounded(message).message;
+            } catch (error) {
+                if ('method' in message && 'id' in message) {
+                    void this.send({
+                        jsonrpc: '2.0',
+                        id: message.id,
+                        error: {
+                            code: -32603,
+                            message: 'MCP request too large',
+                        },
+                    }).catch((reason) => this.onerror?.(reason));
+                } else this.onerror?.(error as Error);
+                return;
+            }
+            this.messages.receive(checked);
+            this.onmessage?.(checked, extra);
+        };
         raw.onerror = (error) => this.onerror?.(error);
         raw.onclose = () => this.stop();
     }
@@ -78,7 +103,8 @@ export class FifoTransport implements Transport {
         void Promise.resolve()
             .then(() => {
                 if (this.stopped) throw new Error('FIFO transport closed');
-                return this.raw.send(pending.message, pending.options);
+                const { message } = this.messages.encode(pending.message);
+                return this.raw.send(message, pending.options);
             })
             .then(
                 () => this.settle(pending),
