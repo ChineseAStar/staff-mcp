@@ -39,5 +39,18 @@ jobs:
             assert.equal(lock.packages[""].version, pkg.version);
           '
       - run: npm ci
-      # Keep SSE-only hosts on 2.4.0 until the host rollout is complete.
-      - run: npm publish --provenance --access public --tag ${{ github.ref_name == 'v2.4.1' && 'next' || 'latest' }}
+      - run: npm publish --provenance --access public
+
+  promote-241:
+    if: github.ref == 'refs/heads/master' && github.event.before == '792bb145ccd846a44f1ea81fa6abcc923608ac34'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g npm@11.21.0
+      - run: npm dist-tag add staff-mcp@2.4.1 latest
