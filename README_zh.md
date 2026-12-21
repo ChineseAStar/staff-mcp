@@ -8,7 +8,7 @@
 
 ---
 
-## SDK／协议兼容范围 — 2.4.0
+## SDK／协议兼容范围 — 2.4.1
 
 本版使用 MCP SDK 2：`client`、`server`、`core` 固定 2.6.0，`node` 固定 2.1.2。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
 
@@ -21,7 +21,7 @@
 
 ## 兼容性与配套升级
 
-**2.4.0 版本：** reverse 新增 `--reverse-transport ws`。请先升级 chat-ai 宿主并确认代理支持 WebSocket。省略该参数或指定 `sse` 可使用原 SSE + POST。
+**2.4.1 版本：** reverse 仅使用 WebSocket，先升级 chat-ai 并确保代理支持 Upgrade。无需传协议参数，旧命令里的 `--reverse-transport ws` 仍可用。若宿主仍需 SSE，请固定 `staff-mcp@2.4.0` 并省略该参数。
 
 **2.3.0 版本：** `execute_command` 使用 `waitMs` 代替 `timeout`，原 `manage_background_task` 拆分为 `read_command`、`stop_command`、`list_commands`。升级后请重新连接并刷新工具目录。文件、搜索和目录读取支持分页。
 
@@ -64,7 +64,7 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 本版不要求持久化数据迁移。
 
 1. 结束在途操作，备份正常配置；无需转换数据。
-2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.4.0，并协调 reverse 连接的停机窗口。
+2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.4.1，并协调 reverse 连接的停机窗口。
 3. 重新连接 MCP、重新打开 App，仅显式启用需要的扩展。
 
 发布摘要见 [CHANGELOG](CHANGELOG.md)。
@@ -136,10 +136,10 @@ wrapper 直接执行 PATH 中名为 `docker` 的可执行入口，只有 shell a
 ```
 
 ### 4. Reverse MCP 模式 (内网穿透)
-staff 从 NAT/防火墙后主动连接 chat-ai 现有 Web 入口，无需本地入站 listener。控制可用 WebSocket 或 SSE + POST，文件/终端通过 remote 主动 raw HTTP GET/PUT 走同一 Web 端口。chat-ai 提供当前会话的数据路径，staff 用已有 `--ru` 的 origin 解析；chat-ai 无需配置公网地址环境变量。断线使用新 session，不重放工具调用、文件句柄或终端输入。
+staff 从 NAT/防火墙后主动连接 chat-ai 现有 Web 入口，无需本地入站 listener。控制使用 WebSocket，文件/终端通过 remote 主动 raw HTTP GET/PUT 走同一 Web 端口。chat-ai 提供当前会话的数据路径，staff 用已有 `--ru` 的 origin 解析；chat-ai 无需配置公网地址环境变量。断线使用新 session，不重放工具调用、文件句柄或终端输入。
 
 ```bash
-node /path/to/staff-mcp/dist/src/index.js -t reverse --reverse-transport ws \
+node /path/to/staff-mcp/dist/src/index.js -t reverse \
   --ru https://chat.example.com/api/mcp/reverse \
   --rt your_secure_token_here \
   --rn my-workstation
@@ -177,12 +177,11 @@ token。这里使用服务端共享 token，不提供 OAuth 流程。
 
 ### Reverse v1 与协议边界
 
-自定义协议权威为上述兼容宿主版本的 `chat-ai/docs/protocol/README.md`。chat-ai、staff-mcp 及第三方可自行实现，无指定扩展 SDK。标准 MCP 协议处理仍由官方 SDK 负责，普通 tools/resources/prompts 保留原业务行为与权限；无旧 FTE 分块或 WS 回退，不迁移聊天数据库。
+自定义协议权威为上述兼容宿主版本的 `chat-ai/docs/protocol/README.md`。chat-ai、staff-mcp 及第三方可自行实现，无指定扩展 SDK。标准 MCP 协议处理仍由官方 SDK 负责，普通 tools/resources/prompts 保留原业务行为与权限；无旧 FTE 分块或协议回退，不迁移聊天数据库。
 
-`--ru` 使用不含凭据、查询或片段的 HTTP(S) 基址。两种控制连接都携带 `Authorization: Bearer <token>` 和 `X-MCP-Server-Name`。不可信网络务必用 HTTPS；HTTP/WS 是明文。不会重定向、自动切换协议或重放请求。
+`--ru` 使用不含凭据、查询或片段的 HTTP(S) 基址。握手携带 `Authorization: Bearer <token>` 和 `X-MCP-Server-Name`。不可信网络务必用 HTTPS；HTTP/WS 是明文。不会重定向、自动切换协议或重放请求。
 
-- `ws`：升级 `<base>/ws`（HTTPS 对应 WSS），子协议 `mcp-reverse.v1`。首个文本消息为会话标识；双向大消息按 16 KiB 分块，每方向最多 4 块等待确认，小型存活探测可优先发送。文件／终端仍用相同 origin 的 HTTP DATA v1。
-- `sse`（默认）：GET `<base>/sse`，按 endpoint 事件指定的地址 POST 回送 JSON-RPC。已识别的 `ping` 与 `server/discover` 响应使用独立有界队列。
+升级 `<base>/ws`（HTTPS 对应 WSS），子协议 `mcp-reverse.v1`。首个文本消息为会话标识；双向大消息按 16 KiB 分块，每方向最多 4 块等待确认，小型存活探测可优先发送。文件／终端仍用相同 origin 的 HTTP DATA v1。
 
 可配置参数（毫秒，Docker 也透传）：
 
@@ -193,7 +192,7 @@ token。这里使用服务端共享 token，不提供 OAuth 流程。
 
 `skill` / `read_skill_file` 保留结果级 `_meta: { persistent: true }`；chat-ai 从 `_meta` 而不是 `structuredContent.persistent` 读取该宿主回填提示。这不是 MCP 标准存储选项，不放宽新 reverse/扩展协议的兼容要求，不修改 Chat8/schema9/format7/分享 protocol2。
 
-`src/transports/reverse/` 中，`WsTransport.ts` 和 `SseTransport.ts` 是 SDK Transport 适配器，`http.ts` 负责 TLS 和代理，`index.ts` 管理重连和 DATA 会话。
+`src/transports/reverse/` 中，`WsTransport.ts` 是 SDK Transport 适配器，`http.ts` 负责 TLS 和代理，`index.ts` 管理重连和 DATA 会话。
 
 ## 🛠️ 核心能力
 
@@ -355,7 +354,6 @@ stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组
 | `-p, --port` | HTTP 服务的监听端口 | `3000` |
 | `-h, --host` | HTTP 服务的监听地址 | `127.0.0.1` |
 | `--ht, --http-token` | HTTP 模式可选的 Bearer token | `undefined`（不鉴权） |
-| `--reverse-transport` | reverse 控制通道：`ws` 或 `sse` | `sse` |
 | `--ru, --reverse-url` | 显式 HTTP(S) Web `/api/mcp/reverse` 基址 | `undefined` |
 | `--rt, --reverse-token` | Reverse MCP 的安全认证令牌 | `undefined` |
 | `--rn, --reverse-name` | Reverse MCP 的服务注册名称 | `undefined` |

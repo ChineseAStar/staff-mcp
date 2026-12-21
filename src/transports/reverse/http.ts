@@ -1,6 +1,5 @@
 import { Agent, ProxyAgent, WebSocket, fetch as undiciFetch } from 'undici';
 import { REVERSE_WS_FRAME_LIMIT, REVERSE_WS_PROTOCOL } from './WsFrames.js';
-import type { Dispatcher } from 'undici';
 import type { Duplex } from 'node:stream';
 import { checkServerIdentity } from 'node:tls';
 import { selectProxyForOrigin } from '../../utils/proxy.js';
@@ -93,8 +92,7 @@ export function createReverseHttp(
     let wsAgent: Agent | undefined;
     // Raw data legs are leased streams, not finite HTTP messages. In
     // particular PUT responds at EOF, while a proxy may hold GET headers until
-    // the first byte. The separate ready handshake bounds attachment. Keep control
-    // requests on the default policy, sharing the same owned connection pool.
+    // the first byte. The separate ready handshake bounds attachment.
     const dataDispatcher = dispatcher.compose(
         (dispatch) => (options, handler) =>
             dispatch(
@@ -104,30 +102,28 @@ export function createReverseHttp(
                 handler,
             ),
     );
-    const requestWith =
-        (selected: Dispatcher): typeof globalThis.fetch =>
-        async (input, init) => {
-            const request = new Request(input, init);
-            const target = new URL(request.url);
-            if (
-                target.origin !== url.origin ||
-                target.username ||
-                target.password ||
-                target.hash ||
-                !target.pathname.startsWith(url.pathname + '/')
-            )
-                throw new Error('Reverse HTTP endpoint rejected');
-            const response = await undiciFetch(target, {
-                method: request.method,
-                headers: Object.fromEntries(request.headers),
-                body: request.body,
-                duplex: 'half',
-                signal: AbortSignal.any([signal, request.signal]),
-                redirect: 'manual',
-                dispatcher: selected,
-            });
-            return response as unknown as Response;
-        };
+    const dataFetch: typeof globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        const target = new URL(request.url);
+        if (
+            target.origin !== url.origin ||
+            target.username ||
+            target.password ||
+            target.hash ||
+            !target.pathname.startsWith(url.pathname + '/')
+        )
+            throw new Error('Reverse HTTP endpoint rejected');
+        const response = await undiciFetch(target, {
+            method: request.method,
+            headers: Object.fromEntries(request.headers),
+            body: request.body,
+            duplex: 'half',
+            signal: AbortSignal.any([signal, request.signal]),
+            redirect: 'manual',
+            dispatcher: dataDispatcher,
+        });
+        return response as unknown as Response;
+    };
     return {
         openWebSocket(headers: Record<string, string>) {
             const target = new URL(url);
@@ -166,8 +162,7 @@ export function createReverseHttp(
                 dispatcher: control,
             });
         },
-        fetch: requestWith(dispatcher),
-        dataFetch: requestWith(dataDispatcher),
+        dataFetch,
         async close() {
             upgraded?.destroy();
             await wsAgent?.destroy();

@@ -135,9 +135,8 @@ program
     )
     .option('--rt, --reverse-token <token>', 'Security token for Reverse MCP')
     .addOption(
-        new Option('--reverse-transport <type>', 'Reverse control transport')
-            .choices(['ws', 'sse'])
-            .default('sse'),
+        // Accept existing 2.4 launch commands; reverse no longer negotiates a transport.
+        new Option('--reverse-transport <type>').choices(['ws']).hideHelp(),
     )
     .option('--rn, --reverse-name <name>', 'Server name for Reverse MCP')
     .option(
@@ -397,7 +396,6 @@ program
             dockerArgs.push('-t', options.transport);
 
             if (options.transport === 'reverse') {
-                dockerArgs.push('--reverse-transport', options.reverseTransport);
                 if (options.reverseUrl)
                     dockerArgs.push('--ru', options.reverseUrl);
                 if (options.reverseToken)
@@ -549,7 +547,6 @@ program
                         options.reverseName,
                         {
                             proxy: options.proxy,
-                            transport: options.reverseTransport,
                             connectTimeout: options.reverseConnectTimeout,
                             initializationTimeout:
                                 options.reverseInitializationTimeout,

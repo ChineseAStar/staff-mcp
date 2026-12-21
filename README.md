@@ -8,7 +8,7 @@ It provides secure file management, shell execution, LSP-powered code intelligen
 
 ---
 
-## SDK and protocol compatibility — 2.4.0
+## SDK and protocol compatibility — 2.4.1
 
 This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
 
@@ -21,7 +21,7 @@ This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2).
 
 ## Compatibility and coordinated upgrades
 
-**Version 2.4.0:** reverse adds `--reverse-transport ws`. Upgrade chat-ai and enable WebSocket forwarding first. Existing commands still use SSE + POST; omit the flag or specify `sse` to roll back.
+**Version 2.4.1:** reverse uses WebSocket only. Upgrade chat-ai and enable WebSocket forwarding first. No protocol flag is needed. Existing `--reverse-transport ws` commands still work. For an SSE-only host pin `staff-mcp@2.4.0` and omit the flag.
 
 **Version 2.3.0:** `execute_command` uses `waitMs` instead of `timeout`. Replace `manage_background_task` with `read_command`, `stop_command` and `list_commands`. Reconnect and rediscover tools after upgrading. File, search and directory reads now support bounded pages.
 
@@ -64,7 +64,7 @@ Standard stdio/Streamable HTTP tools, resources and prompts remain supported. Ex
 This release requires no persistent-data migration.
 
 1. Finish in-flight operations and back up your normal configuration; no data conversion is needed.
-2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.4.0, coordinating downtime for reverse connections.
+2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.4.1, coordinating downtime for reverse connections.
 3. Reconnect MCP, reopen Apps and explicitly enable only the extensions you want.
 
 See [CHANGELOG](CHANGELOG.md) for the release summary.
@@ -136,10 +136,10 @@ Add the following to your `claude_desktop_config.json`:
 ```
 
 ### 4. Reverse MCP Mode (Intranet Penetration)
-Connect outward from behind NAT/firewalls to chat-ai's existing Web entrypoint, without an inbound listener on staff. Control uses WebSocket or SSE + POST; remote-initiated raw HTTP GET/PUT carries file/terminal bytes on that same Web port. chat-ai provides the current session data path, which staff resolves against the existing `--ru` origin; no public-origin environment variable on chat-ai is required. Reconnect creates fresh sessions and never replays tool calls, transfer handles or terminal input.
+Connect outward from behind NAT/firewalls to chat-ai's existing Web entrypoint, without an inbound listener on staff. Control uses WebSocket; remote-initiated raw HTTP GET/PUT carries file/terminal bytes on that same Web port. chat-ai provides the current session data path, which staff resolves against the existing `--ru` origin; no public-origin environment variable on chat-ai is required. Reconnect creates fresh sessions and never replays tool calls, transfer handles or terminal input.
 
 ```bash
-node /path/to/staff-mcp/dist/src/index.js -t reverse --reverse-transport ws \
+node /path/to/staff-mcp/dist/src/index.js -t reverse \
   --ru https://chat.example.com/api/mcp/reverse \
   --rt your_secure_token_here \
   --rn my-workstation
@@ -183,12 +183,11 @@ protect the token in transit. This is a shared server token, not an OAuth flow.
 
 ## Reverse v1 and protocol boundary
 
-The authoritative custom protocol is `chat-ai/docs/protocol/README.md` at the compatible host version specified above. chat-ai, staff-mcp and third parties can implement it independently; no extension SDK is required. The official SDK owns standard MCP protocol handling; ordinary tools/resources/prompts retain their business behavior and permissions. There is no old FTE chunk or WS fallback, and no chat database migration.
+The authoritative custom protocol is `chat-ai/docs/protocol/README.md` at the compatible host version specified above. chat-ai, staff-mcp and third parties can implement it independently; no extension SDK is required. The official SDK owns standard MCP protocol handling; ordinary tools/resources/prompts retain their business behavior and permissions. There is no legacy FTE framing or protocol fallback, and no chat database migration.
 
-`--ru` is an HTTP(S) base without credentials, query or fragment. Both control modes send `Authorization: Bearer <token>` and `X-MCP-Server-Name`. Use HTTPS on untrusted networks; HTTP/WS is plaintext. No redirects, automatic protocol fallback or request replay.
+`--ru` is an HTTP(S) base without credentials, query or fragment. The WebSocket handshake sends `Authorization: Bearer <token>` and `X-MCP-Server-Name`. Use HTTPS on untrusted networks; HTTP/WS is plaintext. No redirects, automatic protocol fallback or request replay.
 
-- `ws`: upgrade `<base>/ws` (WSS for HTTPS) with subprotocol `mcp-reverse.v1`. The initial text message pairs the session. Large messages use 16 KiB chunks with four outstanding chunks per direction. Small liveness probes have priority. Files and Terminal still use HTTP DATA v1 on the same origin.
-- `sse` (default): GET `<base>/sse` and return JSON-RPC via POST to the endpoint from the SSE stream. Replies to recognized `ping` and `server/discover` probes have a separate bounded queue.
+Upgrade `<base>/ws` (WSS for HTTPS) with subprotocol `mcp-reverse.v1`. The initial text message pairs the session. Large messages use 16 KiB chunks with four outstanding chunks per direction. Small liveness probes have priority. Files and Terminal still use HTTP DATA v1 on the same origin.
 
 Optional CLI timeouts (milliseconds, forwarded in Docker mode):
 
@@ -199,7 +198,7 @@ Optional CLI timeouts (milliseconds, forwarded in Docker mode):
 
 `skill` / `read_skill_file` continue returning `_meta: { persistent: true }`. chat-ai consumes this host metadata hint, not `structuredContent.persistent`; it is not an MCP storage option. This does not relax the new reverse/extension compatibility requirement or change Chat8/schema9/format7/share protocol2.
 
-In `src/transports/reverse/`, `WsTransport.ts` and `SseTransport.ts` implement SDK transports, `http.ts` owns TLS and proxy policy, and `index.ts` manages reconnects and DATA sessions.
+In `src/transports/reverse/`, `WsTransport.ts` implements the SDK transport, `http.ts` owns TLS and proxy policy, and `index.ts` manages reconnects and DATA sessions.
 
 ## 🛠️ Core Capabilities
 
@@ -360,7 +359,6 @@ Stdio, reverse and legacy HTTP isolate commands by connection and clean up proce
 | `-p, --port` | Port for HTTP server | `3000` |
 | `-h, --host` | Host for HTTP server | `127.0.0.1` |
 | `--ht, --http-token` | Optional bearer token for HTTP transport | `undefined` (no authentication) |
-| `--reverse-transport` | Reverse control: `ws` or `sse` | `sse` |
 | `--ru, --reverse-url` | Explicit HTTP(S) Web `/api/mcp/reverse` base endpoint | `undefined` |
 | `--rt, --reverse-token` | Security token for Reverse MCP | `undefined` |
 | `--rn, --reverse-name` | Server name for Reverse MCP | `undefined` |

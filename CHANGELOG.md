@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 — 2026-12-21
+
+- Reverse now uses WebSocket only. Upgrade chat-ai and enable WebSocket forwarding before restarting clients. Existing `--reverse-transport ws` commands still work. For an SSE-only host pin `staff-mcp@2.4.0` and omit the flag. HTTP DATA, direct HTTP and stdio are unchanged.
+
 ## 2.4.0 — 2026-12-21
 
 - Add opt-in reverse WebSocket control (`--reverse-transport ws`) on compatible chat-ai hosts, with bounded chunks and priority for small liveness probes. Files/Terminal keep HTTP DATA v1. Upgrade the host and enable WebSocket forwarding first. Existing commands still use SSE. Reconnects never replay operations.

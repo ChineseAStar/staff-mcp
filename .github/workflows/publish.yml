@@ -39,4 +39,5 @@ jobs:
             assert.equal(lock.packages[""].version, pkg.version);
           '
       - run: npm ci
-      - run: npm publish --provenance --access public
+      # Keep SSE-only hosts on 2.4.0 until the host rollout is complete.
+      - run: npm publish --provenance --access public --tag ${{ github.ref_name == 'v2.4.1' && 'next' || 'latest' }}
