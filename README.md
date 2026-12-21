@@ -8,9 +8,9 @@ It provides secure file management, shell execution, LSP-powered code intelligen
 
 ---
 
-## SDK and protocol compatibility — current source (unreleased)
+## SDK and protocol compatibility — 2.3.0
 
-Current source uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The new command interface below is not part of the 2.2.6 release. The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
+This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
 
 - Stdio, reverse and direct HTTP accept legacy clients and modern `2026-07-28` clients through the official SDK. Legacy HTTP keeps its existing authenticated sessions. Modern HTTP calls the server factory for each request, without `Mcp-Session-Id`, a pooled MCP server or a hidden session header. Commands have the authorization scopes described below; request facades are not separate OS/user sandboxes.
 - Files/Terminal Apps remain available on modern HTTP through the public **DATA2 business binding** contract: a server-minted control capability, a 90-second lease, and independently owned files/PTY/data state. APPS/FILES/STREAMS stay at version 1. Stdio/reverse (both eras) and legacy HTTP keep DATA1. Upgrade the host and staff together for DATA2; use the paired chat-ai version below and explicitly update its bundled staff dependency.
@@ -20,6 +20,8 @@ Current source uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2
 - Tools keep complete, guarded pagination and per-call output validation through public SDK APIs. File commit/status, cancellation, existing file/PTY leases and no-replay rules are unchanged; DATA2 adds its separate business-binding lease. Standard Skills publication uses the official SDK Skills extension (Beta); legacy `skill`, `read_skill_file` and prompts remain available. The compatible host advertises authorized skill names, descriptions and sources before the first model request and loads content through two read-only built-ins.
 
 ## Compatibility and coordinated upgrades
+
+**Version 2.3.0:** `execute_command` uses `waitMs` instead of `timeout`. Replace `manage_background_task` with `read_command`, `stop_command` and `list_commands`. Reconnect and rediscover tools after upgrading. File, search and directory reads now support bounded pages.
 
 **Version 2.2.6:** `read_file` uses the file signature to identify PNG, JPEG, GIF and WebP images. A supported image extension without a recognized signature now returns a tool error instead of sending invalid image bytes. Hosts should still validate that the image decodes.
 
@@ -57,10 +59,10 @@ Docker template/user-script orchestration, short managed staff commands and dark
 
 Standard stdio/Streamable HTTP tools, resources and prompts remain supported. Extensions are **all off by default**; optional discovery/data negotiation failures preserve an otherwise healthy standard MCP connection. Explicitly requesting terminal with unavailable platform/native/shell prerequisites fails startup instead of silently disabling it; files degradation is unchanged. The old reverse handshake itself is incompatible, even with extensions disabled: extension degradation cannot replace the paired reverse upgrade. There is no old-protocol compatibility mode, automatic transfer resumption or input replay after disconnect.
 
-This patch requires no persistent-data migration.
+This release requires no persistent-data migration.
 
 1. Finish in-flight operations and back up your normal configuration; no data conversion is needed.
-2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.2.6, coordinating downtime for reverse connections.
+2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.3.0, coordinating downtime for reverse connections.
 3. Reconnect MCP, reopen Apps and explicitly enable only the extensions you want.
 
 See [CHANGELOG](CHANGELOG.md) for the release summary.
@@ -71,10 +73,10 @@ Requires **Node.js 22.22.2 or newer**, including inside Docker images.
 
 Current source supports Linux PTY and Windows native ConPTY, subject to native loading and executable-shell checks. Windows build **18309 or newer** is necessary, not sufficient. Windows Docker Desktop with a verified local Linux-container daemon can enable files/terminal; the launcher OS alone does not decide availability. **Windows arm64 and macOS have not been validated on real hardware; musl/Alpine terminal support is not promised.** Path translation or a shipped N-API prebuild is not a platform-support guarantee.
 
-Once 2.2.6 is available on npm, run staff-mcp with an explicit package version:
+Once 2.3.0 is available on npm, run staff-mcp with an explicit package version:
 
 ```bash
-npx --yes staff-mcp@2.2.6 --working-dir /path/to/your/project
+npx --yes staff-mcp@2.3.0 --working-dir /path/to/your/project
 ```
 
 For a source checkout, install dependencies and build before using the absolute entrypoint in the examples:
@@ -198,7 +200,7 @@ The two reverse transport sources (`src/transports/reverse/SseTransport.ts` and 
 
 ## 🛠️ Core Capabilities
 
-The behavior below describes staff-mcp 2.2.6. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
+The behavior below describes staff-mcp 2.3.0. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
 
 Extensions are **all off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
 
@@ -396,9 +398,9 @@ Upgrade the host and all participating endpoints, reconnect MCP and reopen Apps.
 
 ## Release workflow
 
-For staff-mcp 2.2.6, verify that the reviewed `tmp/tool-image-validation` release branch contains the image header validation commit `5ad632399fd018fc1305b608492624cb2c63c48d` (`TARGET`) and the release docs and metadata. Before tagging on `master`, confirm that both `TARGET` and the reviewed release-branch head are ancestors of the release commit, and that `package.json` and both lockfile versions equal `2.2.6`, not merely each other. Checking only that the release commit belongs to `master` does not prove the feature was merged. The [step-by-step release checklist](README_zh.md#发版流程) stops on any failed command or existing npm version/tag and runs `npm ci`, `npm run build` and `npm pack --dry-run` before tagging.
+For staff-mcp 2.3.0, verify that the reviewed `tmp/command-tasks` release branch contains the command and pagination implementation commit `8aeb58e712d73ffef35ccab1b28462f04516fcd8` (`TARGET`) and the release docs and metadata. Before tagging on `master`, confirm that both `TARGET` and the reviewed release-branch head are ancestors of the release commit, and that `package.json` and both lockfile versions equal `2.3.0`, not merely each other. Checking only that the release commit belongs to `master` does not prove the feature was merged. The [step-by-step release checklist](README_zh.md#发版流程) stops on any failed command or existing npm version/tag and runs `npm ci`, `npm run build` and `npm pack --dry-run` before tagging.
 
-Push the new `v2.2.6` tag only once the release commit is on remote `master`. `.github/workflows/publish.yml` checks remote `master` ancestry and tag/package version consistency, then uses Node 24 and OIDC trusted publishing with provenance; npm must trust the matching repository/workflow. The implementation and release-branch checks are pre-tag checks, not extra CI gates. Merging code alone does not publish to npm. Do not publish from an unmerged development branch or move an existing release tag. After Actions succeeds, verify with `npm view staff-mcp@2.2.6 version` before updating and restarting endpoints. Advance the version, tag, branch and target examples for later releases.
+Push the new `v2.3.0` tag only once the release commit is on remote `master`. `.github/workflows/publish.yml` checks remote `master` ancestry and tag/package version consistency, then uses Node 24 and OIDC trusted publishing with provenance; npm must trust the matching repository/workflow. The implementation and release-branch checks are pre-tag checks, not extra CI gates. Merging code alone does not publish to npm. Do not publish from an unmerged development branch or move an existing release tag. After Actions succeeds, verify with `npm view staff-mcp@2.3.0 version` before updating and restarting endpoints. Advance the version, tag, branch and target examples for later releases.
 
 ## 📄 License
 

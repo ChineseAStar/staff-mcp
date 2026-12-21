@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 — 2026-12-21
+
+- Upgrade MCP SDK to 2.6 and support negotiated Tasks. **Command API change:** use `waitMs` rather than `timeout` on `execute_command`; use `read_command`, `stop_command` and `list_commands` instead of `manage_background_task`. Reconnect clients and refresh tool definitions after upgrading.
+- Keep command output in bounded, scoped logs with cursor-based reads. A wait ending does not stop the process. Add `maxChars` for text reads and `limit` for directory and search pages.
+- Negotiate larger stdio and reverse messages with compatible hosts and report oversized responses as request errors. No persistent-data migration is required.
+
 ## 2.2.6 — 2026-12-18
 
 - `read_file` now identifies PNG, JPEG, GIF and WebP by signature. Files with supported image extensions but unrecognized headers (such as HTML error pages or text-prefixed screenshots) return a tool error instead of an image. Full decoding remains a host responsibility. No protocol, permission, dependency or storage changes.
