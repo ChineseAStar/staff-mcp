@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.6 — 2026-12-24
+
+- Sort directories before files and symlinks before slicing file-manager pages. Load the next page as a visible branch approaches its end, retaining manual loading and per-directory retry.
+
 ## 2.4.5 — 2026-12-24
 
 - Add a native touch command editor with IME support, terminal shortcuts and direct xterm input. Preserve the desktop keyboard path and existing stream protocol.

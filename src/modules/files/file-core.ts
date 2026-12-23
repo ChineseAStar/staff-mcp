@@ -6,6 +6,7 @@ import { ZipFile } from 'yazl';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { compareEntries } from './entry-order.js';
 import { TEXT_LIMIT, TEXT_PREVIEW_LIMIT } from './text-limits.js';
 export { TEXT_LIMIT } from './text-limits.js';
 export const CHUNK_LIMIT = 512 * 1024;
@@ -512,24 +513,29 @@ export class FileCore {
         if (!(await fs.lstat(full)).isDirectory())
             fail('NOT_DIRECTORY', 'Expected a directory');
         const entries: Entry[] = [];
-        const names = (await fs.readdir(full, { withFileTypes: true }))
+        const listing = (await fs.readdir(full, { withFileTypes: true }))
             .filter(
                 (entry) =>
-                    entry.isFile() ||
-                    entry.isDirectory() ||
-                    entry.isSymbolicLink(),
-            )
-            .map((entry) => entry.name)
-            .filter(
-                (name) =>
-                    !name.startsWith('.staff-write-') &&
+                    (entry.isFile() ||
+                        entry.isDirectory() ||
+                        entry.isSymbolicLink()) &&
+                    !entry.name.startsWith('.staff-write-') &&
                     !this.privateDirectories.some((directory) =>
-                        inside(directory, path.join(full, name)),
+                        inside(directory, path.join(full, entry.name)),
                     ),
             )
-            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+            .map((entry) => ({
+                name: entry.name,
+                type: entry.isDirectory()
+                    ? 'directory'
+                    : entry.isSymbolicLink()
+                      ? 'symlink'
+                      : 'file',
+            }))
+            .sort(compareEntries);
+        // Replacing a file with a same-named folder also invalidates the cursor.
         const listingVersion = createHash('sha256')
-            .update(JSON.stringify(names))
+            .update(JSON.stringify(listing))
             .digest('hex');
         let offset = 0;
         if (cursor !== undefined) {
@@ -543,7 +549,7 @@ export class FileCore {
                     value.version !== listingVersion ||
                     !Number.isSafeInteger(value.offset) ||
                     value.offset < 0 ||
-                    value.offset > names.length
+                    value.offset > listing.length
                 )
                     fail(
                         'INVALID_CURSOR',
@@ -557,7 +563,7 @@ export class FileCore {
                 );
             }
         }
-        for (const name of names.slice(offset, offset + limit)) {
+        for (const { name } of listing.slice(offset, offset + limit)) {
             const child = file ? `${file}/${name}` : name;
             // Some Unix names (e.g. a literal backslash) cannot be represented by
             // our relative-path contract. Do not let one such entry hide siblings.
@@ -600,7 +606,7 @@ export class FileCore {
         const next = offset + limit;
         return {
             entries,
-            ...(next < names.length
+            ...(next < listing.length
                 ? {
                       nextCursor: Buffer.from(
                           JSON.stringify({

@@ -2115,6 +2115,10 @@ export function App() {
                     )}
                     <DirectoryTree
                         tree={tree}
+                        autoLoad={
+                            lifecycle.visible &&
+                            (splitView || mobilePane === 'files')
+                        }
                         available={available}
                         activePath={
                             activeTab?.rootId === rootId

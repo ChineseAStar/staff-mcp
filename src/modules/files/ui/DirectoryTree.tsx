@@ -18,6 +18,7 @@ import type { DirectoryTree as TreeState } from './useDirectoryTree';
 interface Props {
     tree: TreeState;
     available: boolean;
+    autoLoad: boolean;
     selectedPath?: string;
     activePath?: string;
     locateRequest?: { path: string };
@@ -46,8 +47,58 @@ interface Props {
     entryIcon: (entry: Entry) => IconName;
 }
 
+// Each expanded branch has its own end, even when it is in the middle of
+// the scrollport. Reuse its manual button as the next-page marker.
+function NextPage({
+    path,
+    cursor,
+    tree,
+    disabled,
+    autoLoad,
+}: {
+    path: string;
+    cursor: string;
+    tree: TreeState;
+    disabled: boolean;
+    autoLoad: boolean;
+}) {
+    const button = useRef<HTMLButtonElement>(null);
+    const { prefetch } = tree;
+    useEffect(() => {
+        const marker = button.current;
+        const root = marker?.closest('.directory-tree');
+        if (
+            !autoLoad ||
+            disabled ||
+            !marker ||
+            !root ||
+            typeof IntersectionObserver === 'undefined'
+        )
+            return;
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (entry.isIntersecting && root.contains(marker))
+                    prefetch(path, cursor);
+            },
+            { root, rootMargin: '0px 0px 200px 0px' },
+        );
+        observer.observe(marker);
+        return () => observer.disconnect();
+    }, [autoLoad, disabled, path, cursor, prefetch]);
+    return (
+        <button
+            ref={button}
+            disabled={disabled}
+            onClick={() => tree.loadMore(path)}
+        >
+            加载更多
+        </button>
+    );
+}
+
 export function DirectoryTree({
     tree,
+    autoLoad,
     available,
     selectedPath,
     activePath,
@@ -617,12 +668,13 @@ export function DirectoryTree({
                         !page.error &&
                         !page.loading && <span>空文件夹</span>}
                     {page?.nextCursor && !page.error && (
-                        <button
+                        <NextPage
+                            path={path}
+                            cursor={page.nextCursor}
+                            tree={tree}
+                            autoLoad={autoLoad}
                             disabled={!available || page.loading}
-                            onClick={() => tree.loadMore(path)}
-                        >
-                            加载更多
-                        </button>
+                        />
                     )}
                 </div>
             </>

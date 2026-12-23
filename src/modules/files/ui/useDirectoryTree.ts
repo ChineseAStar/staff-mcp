@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import type { RefObject } from 'react';
 import { bridge, BridgeError, errorMessage } from './bridge';
-import { compareEntries, withinPath } from './tree-types';
+import { compareEntries } from '../entry-order';
+import { withinPath } from './tree-types';
 import type { Entry } from './tree-types';
 
 interface Listing {
@@ -113,6 +114,11 @@ export function useDirectoryTree(
                         ...(cursor ? { cursor } : {}),
                     }));
                 if (!valid()) return;
+                if (cursor && result.nextCursor === cursor)
+                    throw new BridgeError({
+                        code: 'INVALID_CURSOR',
+                        message: '目录分页未前进，请刷新此目录。',
+                    });
                 const entries = new Map<string, Entry>();
                 if (mode === 'more') {
                     for (const entry of previous?.entries ?? [])
@@ -223,6 +229,18 @@ export function useDirectoryTree(
         [load, scope],
     );
 
+    // Scroll prefetch must not cancel an explicit locate operation. The
+    // observer may still have a notification queued for an older page.
+    const prefetch = useCallback(
+        (path: string, cursor: string) => {
+            const page = scope.directories.get(path);
+            if (page?.nextCursor !== cursor || page.loading || page.error)
+                return;
+            void load(path, 'more');
+        },
+        [load, scope],
+    );
+
     const expand = (path: string) => {
         scope.locator++;
         scope.expanded.add(path);
@@ -270,6 +288,7 @@ export function useDirectoryTree(
         collapse,
         reveal,
         locate,
+        prefetch,
         loadMore: (path: string) => {
             scope.locator++;
             void load(path, 'more');
