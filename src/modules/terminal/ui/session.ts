@@ -5,8 +5,18 @@ import type { TerminalPresentation } from './stream-adapter';
 const INPUT_LIMIT = 32 * 1024;
 const QUEUE_LIMIT = 256 * 1024;
 const OUTPUT_LIMIT = 64 * 1024;
+const RETRY_DELAYS = [500, 1000, 2000, 4000, 8000, 16_000, 30_000];
+const SOCKET_ERRORS = [
+    'APP_STREAM_SOCKET_FAILED',
+    'APP_STREAM_SOCKET_TIMEOUT',
+    'STREAM_CLOSED',
+];
 const encoder = new TextEncoder();
 const ERROR_CODE = /^(?:[A-Z][A-Z0-9_]{0,63}|-?[0-9]{1,10})$/;
+
+function socketLost(error: unknown): boolean {
+    return error instanceof BridgeError && SOCKET_ERRORS.includes(error.code);
+}
 
 export interface SessionView {
     phase: 'idle' | 'opening' | 'running' | 'stopped';
@@ -23,6 +33,10 @@ interface Instance {
     terminalId?: string;
     // An open may wait for previous cleanup, but must not start while hidden.
     opening: boolean;
+    attempt: number;
+    reusableSince?: number;
+    retryTimer?: ReturnType<typeof setTimeout>;
+    noticeTimer?: ReturnType<typeof setTimeout>;
     inputs: string[];
     inputBytes: number;
     sending: boolean;
@@ -84,6 +98,8 @@ export class TerminalSession {
     private stoppedInstance?: Instance;
     private available = false;
     private visible = true;
+    private online = true;
+    private disposed = false;
     private rendered: Promise<void> = Promise.resolve();
     private release?: Promise<unknown>;
     private view: SessionView = {
@@ -99,6 +115,7 @@ export class TerminalSession {
     ) {}
 
     setAvailability(available: boolean) {
+        if (this.disposed) return;
         this.available = available;
         if (!available && this.instance) {
             this.stop('请从工作区重新打开终端。', true, undefined, 'app');
@@ -116,7 +133,16 @@ export class TerminalSession {
         }
     }
 
+    setOnline(online: boolean) {
+        this.online = online;
+        const instance = this.instance;
+        if (!instance?.attempt || instance.terminalId) return;
+        if (online) void this.startOpen(instance);
+        else clearTimeout(instance.retryTimer);
+    }
+
     setVisible(visible: boolean) {
+        if (this.disposed || this.visible === visible) return;
         this.visible = visible;
         const instance = this.instance;
         this.terminal.options.disableStdin =
@@ -125,6 +151,7 @@ export class TerminalSession {
             !!instance.ending ||
             this.view.phase !== 'running';
         if (!visible && instance) {
+            clearTimeout(instance.retryTimer);
             clearTimeout(instance.resizeTimer);
             instance.size = undefined;
         }
@@ -136,7 +163,7 @@ export class TerminalSession {
 
     private publish(view: SessionView) {
         this.view = view;
-        this.update(view);
+        if (!this.disposed) this.update(view);
     }
 
     private current(instance: Instance): boolean {
@@ -144,6 +171,8 @@ export class TerminalSession {
     }
 
     private cleanup(instance: Instance) {
+        clearTimeout(instance.retryTimer);
+        clearTimeout(instance.noticeTimer);
         clearTimeout(instance.inputTimer);
         clearTimeout(instance.resizeTimer);
         instance.inputs.length = 0;
@@ -178,6 +207,15 @@ export class TerminalSession {
         // structured cause across read/control/close and lifecycle callbacks.
         const rawCode = error instanceof BridgeError ? error.code : undefined;
         const code = rawCode && ERROR_CODE.test(rawCode) ? rawCode : undefined;
+        if (
+            this.current(instance) &&
+            !instance.ending &&
+            !instance.outputWarning &&
+            (socketLost(error) ||
+                (!instance.terminalId && code === 'WRITER_CONFLICT')) &&
+            this.retry(instance)
+        )
+            return;
         const appUnavailable =
             this.view.recovery === 'app' ||
             (code &&
@@ -219,6 +257,37 @@ export class TerminalSession {
             });
     }
 
+    private retry(instance: Instance): boolean {
+        // Only a confirmed reusable attachment can start a retry chain. A brief
+        // successful open followed by another disconnect spends the same budget.
+        if (instance.terminalId) {
+            if (instance.reusableSince === undefined) return false;
+            if (performance.now() - instance.reusableSince >= 30_000)
+                instance.attempt = 0;
+        } else if (!instance.attempt) return false;
+        const delay = RETRY_DELAYS[instance.attempt];
+        if (delay === undefined) return false;
+        this.cleanup(instance);
+        const next = this.prepare(instance.attempt + 1);
+        if (instance.terminalId) {
+            this.release = this.closeRemote(instance.terminalId).catch(
+                (error) => {
+                    // A lost socket is expected, but a denial or protocol failure
+                    // during detach must also cancel this particular retry.
+                    if (this.current(next) && !socketLost(error))
+                        this.fail(next, error, '连接状态未确认。');
+                },
+            );
+        }
+        if (this.visible && this.online) {
+            next.retryTimer = setTimeout(
+                () => void this.startOpen(next),
+                delay,
+            );
+        }
+        return true;
+    }
+
     private stop(
         detail: string,
         error = false,
@@ -245,7 +314,10 @@ export class TerminalSession {
         this.publish(stopped);
         if (instance?.terminalId) {
             this.release = this.closeRemote(instance.terminalId).catch(() => {
-                if (!this.instance && this.view === stopped) {
+                if (
+                    this.stoppedInstance === instance &&
+                    this.view === stopped
+                ) {
                     this.publish({
                         ...this.view,
                         message: `${detail} 连接状态未确认。`,
@@ -264,7 +336,12 @@ export class TerminalSession {
             this.view.recovery === 'app'
         )
             return;
+        await this.startOpen(this.prepare(0));
+    }
+
+    private prepare(attempt: number) {
         const instance: Instance = {
+            attempt,
             opening: false,
             inputs: [],
             inputBytes: 0,
@@ -274,48 +351,71 @@ export class TerminalSession {
         this.instance = instance;
         this.stoppedInstance = undefined;
         this.terminal.options.disableStdin = true;
-        this.publish({ phase: 'opening', message: '正在连接…' });
-        await this.startOpen(instance);
+        this.publish({
+            phase: 'opening',
+            message: attempt
+                ? `正在重连（${attempt}/${RETRY_DELAYS.length}）…`
+                : '正在连接…',
+        });
+        return instance;
     }
 
     private async startOpen(instance: Instance) {
-        if (instance.opening || !this.current(instance) || !this.visible)
-            return;
+        const ready = () =>
+            this.current(instance) &&
+            this.visible &&
+            (!instance.attempt || this.online);
+        if (instance.opening || instance.terminalId || !ready()) return;
+        clearTimeout(instance.retryTimer);
         instance.opening = true;
         try {
-            // An explicit reconnect waits for prior detach; never retry close or
-            // race the host's one-stream-per-instance ownership check.
+            // Never race the host's one-stream-per-instance ownership check.
             if (this.release) await this.release;
-            if (!this.current(instance) || !this.visible) return;
+            if (!ready()) return;
             // Drain accepted writes before replacing the surface. xterm.reset()
             // resets the screen, but leaves partial ANSI/UTF-8 parser state alive.
             await this.rendered;
-            if (!this.current(instance) || !this.visible) return;
-            this.terminal = this.resetSurface();
+            if (!ready()) return;
             const size = terminalSize(this.terminal.cols, this.terminal.rows);
             if (!size) throw new Error('无效的终端尺寸。');
             const result = await this.presentation.open(size);
             if (!this.current(instance)) {
                 // Only cleanup is allowed for a receipt from a closed instance.
-                if (result.terminalId)
+                if (typeof result.terminalId === 'string' && result.terminalId)
                     void this.closeRemote(result.terminalId).catch(() => {});
                 return;
             }
-            instance.terminalId = result.terminalId;
+            if (typeof result.terminalId === 'string')
+                instance.terminalId = result.terminalId;
             if (
-                !result.terminalId ||
+                !instance.terminalId ||
                 !Number.isFinite(result.leaseMs) ||
                 result.leaseMs <= 0
             ) {
                 throw new Error('宿主返回了无效的终端信息。');
             }
+            this.terminal = this.resetSurface();
+            const retained = result.retainedForMs ?? 0;
+            if (Number.isSafeInteger(retained) && retained > 0)
+                instance.reusableSince = performance.now();
             this.terminal.options.disableStdin = !this.visible;
+            const message = result.resumed
+                ? '已恢复原 Shell，断线期间的输出不会恢复。'
+                : result.resumed === false
+                  ? '已创建新会话。'
+                  : '';
             this.publish({
                 phase: 'running',
-                message: '',
+                message,
                 shell: result.shell,
                 path: result.path,
             });
+            if (message) {
+                instance.noticeTimer = setTimeout(() => {
+                    if (this.current(instance) && this.view.message === message)
+                        this.publish({ ...this.view, message: '' });
+                }, 5000);
+            }
             if (this.visible) this.terminal.focus();
             this.resize(this.terminal.cols, this.terminal.rows);
             void this.read(instance);
@@ -439,6 +539,12 @@ export class TerminalSession {
                             typeof result.error.message !== 'string'))
                 )
                     throw new Error('宿主输出超限或格式无效。');
+                const lostChannel =
+                    result.state === 'exited' &&
+                    result.exitCode == null &&
+                    result.error?.code === 'STREAM_CHANNEL_CLOSED' &&
+                    !instance.ending &&
+                    (!this.view.code || this.view.code === result.error.code);
                 if (result.outputIncomplete || result.error) {
                     instance.outputWarning = '输出可能不完整。';
                     const code = result.error?.code;
@@ -471,6 +577,7 @@ export class TerminalSession {
                 }
                 cursor = result.cursor;
                 if (result.state !== 'running') {
+                    if (lostChannel && this.retry(instance)) return;
                     this.stop(
                         result.state === 'exited' &&
                             typeof result.exitCode === 'number' &&
@@ -581,6 +688,7 @@ export class TerminalSession {
     }
 
     dispose() {
+        this.disposed = true;
         this.close();
         this.available = false;
         this.stoppedInstance = undefined;

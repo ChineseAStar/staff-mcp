@@ -54,14 +54,20 @@ export function App() {
             term.dispose();
         };
         const bindSurface = () => {
+            const surface = term;
             term.loadAddon(fit);
             term.open(container);
             // Terminal output cannot access the clipboard or create hyperlinks.
             bindings = [
                 term.parser.registerOscHandler(52, () => true),
                 term.parser.registerOscHandler(8, () => true),
-                term.onData((value) => current.input(value)),
-                term.onResize(({ cols, rows }) => current.resize(cols, rows)),
+                term.onData((value) => {
+                    if (terminal.current === surface) current.input(value);
+                }),
+                term.onResize(({ cols, rows }) => {
+                    if (terminal.current === surface)
+                        current.resize(cols, rows);
+                }),
             ];
             terminal.current = term;
         };
@@ -74,6 +80,7 @@ export function App() {
                     initialSurface = false;
                     return term;
                 }
+                setConfirmEnd(false);
                 const options = {
                     ...term.options,
                     cols: term.cols,
@@ -100,10 +107,12 @@ export function App() {
             bridge.snapshot().visible;
         let frame = 0;
         const scheduleFit = () => {
+            if (disposed) return;
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
                 const state = bridge.snapshot();
                 if (
+                    !disposed &&
                     fontsReady &&
                     isVisible() &&
                     state.enabled &&
@@ -117,6 +126,7 @@ export function App() {
                         terminalSize(dimensions.cols, dimensions.rows);
                     if (!size) return;
                     term.resize(size.cols, size.rows);
+                    current.setVisible(true);
                     // A view switch may need a remote resize even when the
                     // fitted local dimensions did not change.
                     current.resize(term.cols, term.rows);
@@ -127,8 +137,10 @@ export function App() {
             });
         };
         const visibility = () => {
+            if (disposed) return;
             const visible = isVisible();
-            current.setVisible(visible);
+            // Pause immediately; wake a pending reattach only after visible fit.
+            if (!visible) current.setVisible(false);
             setVisible(visible);
             if (visible) scheduleFit();
         };
@@ -141,22 +153,31 @@ export function App() {
             // visible fit enables the session with the measured viewport size.
             visibility();
         };
+        const network = () => current.setOnline(navigator.onLine !== false);
         const unsubscribe = bridge.subscribe(syncLifecycle);
+        network();
         syncLifecycle();
         const pagehide = (event: PageTransitionEvent) => {
             pageHidden = true;
             visibility();
-            if (!event.persisted) current.close();
+            if (!event.persisted) {
+                disposed = true;
+                current.dispose();
+            }
         };
         const pageshow = () => {
             pageHidden = false;
+            network();
             syncLifecycle();
         };
         document.addEventListener('visibilitychange', visibility);
         window.addEventListener('pagehide', pagehide);
         window.addEventListener('pageshow', pageshow);
+        window.addEventListener('online', network);
+        window.addEventListener('offline', network);
 
         const theme = (loadedFamily?: string) => {
+            if (disposed) return;
             const style = getComputedStyle(document.documentElement);
             const color = (name: string, fallback: string) =>
                 style.getPropertyValue(name).trim() || fallback;
@@ -219,6 +240,8 @@ export function App() {
             document.removeEventListener('visibilitychange', visibility);
             window.removeEventListener('pagehide', pagehide);
             window.removeEventListener('pageshow', pageshow);
+            window.removeEventListener('online', network);
+            window.removeEventListener('offline', network);
             observer.disconnect();
             unsubscribeTheme();
             cancelAnimationFrame(frame);

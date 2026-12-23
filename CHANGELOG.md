@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.4 — 2026-12-23
+
+- Retry interrupted reusable terminal attachments with bounded backoff. Pause recovery while hidden or offline and distinguish reattached shells from new sessions. Never replay uncertain input or restart explicitly ended terminals.
+
 ## 2.4.3 — 2026-12-23
 
 - Move command follow-up and lost-reply guidance from server instructions to command tool descriptions. No changes to command execution, routing or permissions.
