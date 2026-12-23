@@ -50,7 +50,6 @@ export function getMcpInstructions(
 Workspace: ${workingDir}
 ${isDocker ? "Configured public roots (Files App/resources/transfers)" : "Allowed paths"}: [${allowedDirs.join(", ")}]
 Environment: ${environment}; OS ${platform}; shell ${shell}; path separator '${path.sep}'.
-Use 'execute_command' once per shell command (waitMs: 0 for immediate background). For a running command or Tasks handle use its taskId with 'read_command' (pass nextCursor as cursor for new output) or 'stop_command'. Only retained results have a taskId. If a reply is lost, check 'list_commands' with status 'all'; absence does not mean the command never ran. Do not replay it.
 Keep assistant-only temporary files, logs, experiments, notes, and caches under '.staff/' unless the workspace defines another scratch location.
 
 ${modeGuidance}

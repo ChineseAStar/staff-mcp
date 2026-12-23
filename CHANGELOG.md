@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.3 — 2026-12-23
+
+- Move command follow-up and lost-reply guidance from server instructions to command tool descriptions. No changes to command execution, routing or permissions.
+
 ## 2.4.2 — 2026-12-21
 
 - Publish the WebSocket-only reverse client from 2.4.1 as the default npm release. No runtime changes.

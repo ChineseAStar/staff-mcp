@@ -46,7 +46,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'Start a non-interactive shell command once with host/container permissions (stdin is closed). The cwd is checked, not an OS sandbox. A wait limit never kills the process. maxChars limits the first page, not the stored log. Only retained commands return a taskId for follow-up. No ID means the result is final. Check exitCode (nonzero means failure); never rerun to check progress.',
+                'Start a non-interactive shell command with host/container permissions (stdin is closed). The cwd is checked, not an OS sandbox. A wait limit never kills the process. maxChars limits the first page, not the stored log. Nonzero exitCode means failure. Only retained commands return a taskId. Use read_command with that ID to check progress, not another launch. If the reply is lost, check list_commands with status "all"; do not blindly retry.',
             inputSchema: z
                 .object({
                     command: z.string().min(1),
@@ -132,7 +132,7 @@ export function registerCommandTools(
         {
             _meta,
             description:
-                'List retained commands, not execution history. Defaults to running (includes stopping); finished or all includes retained results. Omitted after expiry or eviction.',
+                'List retained commands, not execution history. Defaults to running (includes stopping); finished or all includes retained results. Absence does not prove a command never ran.',
             inputSchema: z
                 .object({ status: z.enum(['running', 'finished', 'all']).optional() })
                 .strict(),
