@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { MobileInput } from './MobileInput';
 import { Terminal } from '@xterm/xterm';
 import type { IDisposable } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -7,6 +8,9 @@ import { bridge } from '../../files/ui/bridge';
 import { TerminalSession, terminalSize } from './session';
 import { terminalPresentation } from './stream-adapter';
 import type { SessionView } from './session';
+
+// Narrow desktop sidebars still use the regular xterm keyboard.
+const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false;
 
 export function App() {
     const lifecycle = useSyncExternalStore(bridge.subscribe, bridge.snapshot);
@@ -57,6 +61,8 @@ export function App() {
             const surface = term;
             term.loadAddon(fit);
             term.open(container);
+            // The native editor owns focus until the user explicitly switches.
+            if (touch && term.textarea) term.textarea.inert = true;
             // Terminal output cannot access the clipboard or create hyperlinks.
             bindings = [
                 term.parser.registerOscHandler(52, () => true),
@@ -83,6 +89,7 @@ export function App() {
                 setConfirmEnd(false);
                 const options = {
                     ...term.options,
+                    screenReaderMode: true,
                     cols: term.cols,
                     rows: term.rows,
                     disableStdin: true,
@@ -337,6 +344,20 @@ export function App() {
                 </div>
             )}
             <div className="terminal-surface" ref={mount} />
+            {touch && (
+                <MobileInput
+                    key={view.phase}
+                    disabled={
+                        view.phase !== 'running' || !!view.ending || !available
+                    }
+                    terminal={terminal}
+                    send={(data) => {
+                        if (!session.current?.input(data)) return false;
+                        terminal.current?.scrollToBottom();
+                        return true;
+                    }}
+                />
+            )}
         </main>
     );
 }

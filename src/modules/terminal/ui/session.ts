@@ -435,7 +435,8 @@ export class TerminalSession {
         }
     }
 
-    input(data: string) {
+    // Admission to the bounded queue, not confirmation of remote execution.
+    input(data: string): boolean {
         const instance = this.instance;
         if (
             !instance?.terminalId ||
@@ -445,7 +446,7 @@ export class TerminalSession {
             this.view.phase !== 'running' ||
             !data
         )
-            return;
+            return false;
         try {
             const input = inputChunks(data);
             if (instance.inputBytes + input.bytes > QUEUE_LIMIT) {
@@ -471,6 +472,7 @@ export class TerminalSession {
                     void this.send(instance);
                 }, 4);
             }
+            return true;
         } catch {
             // Nothing from this onData batch was admitted. Preserve both the
             // already queued inputs and the current write's receipt/order.
@@ -479,6 +481,7 @@ export class TerminalSession {
                 message: '输入过长，请分批粘贴。',
                 error: true,
             });
+            return false;
         }
     }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.5 — 2026-12-24
+
+- Add a native touch command editor with IME support, terminal shortcuts and direct xterm input. Preserve the desktop keyboard path and existing stream protocol.
+
 ## 2.4.4 — 2026-12-23
 
 - Retry interrupted reusable terminal attachments with bounded backoff. Pause recovery while hidden or offline and distinguish reattached shells from new sessions. Never replay uncertain input or restart explicitly ended terminals.
