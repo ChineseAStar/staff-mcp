@@ -8,6 +8,7 @@ import { registerFileTools } from './modules/files/tools.js';
 import { CommandOwners } from './modules/commands/index.js';
 import { registerLspTools } from './modules/lsp/tools.js';
 import { registerSkills, watchProjectSkills } from './modules/skills/index.js';
+import { registerTeams } from './modules/teams/extension.js';
 import { registerMcpClientTools } from './modules/mcp-sessions/tools.js';
 import { getMcpInstructions } from './modules/system/instructions.js';
 import * as path from 'node:path';
@@ -177,6 +178,8 @@ export function createServerFactory(
                 },
             },
         );
+
+        registerTeams(server, standardCore);
 
         // Register all functional tool modules
         registerFileTools(server, security, standardCore);

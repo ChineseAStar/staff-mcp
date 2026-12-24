@@ -204,7 +204,7 @@ In `src/transports/reverse/`, `WsTransport.ts` implements the SDK transport, `ht
 
 The behavior below describes staff-mcp 2.3.0. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
 
-Extensions are **all off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
+The Files and Terminal app extensions are **off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
 
 ```bash
 # Files only, with the default main root at --working-dir
@@ -221,6 +221,23 @@ node /path/to/staff-mcp/dist/src/index.js --extensions files -d /
 With files enabled, roots reuse the standard tool authorization: `main` is `--working-dir`, followed by the resolved, deduplicated `--allowed-dir` directories in order as `extra1`, `extra2`, etc. Explicit `-d` authorization is therefore visible in the file UI as well as tools; no system root is added automatically. Relative directories resolve from the launching process cwd. `-d /` explicitly authorizes the filesystem visible to staff for both tools and files, subject to OS permissions; it grants no OS privileges or shell sandbox. The library accepts [`ExtensionOptions`](src/extensions/config.ts): `{enabled?:('files'|'terminal')[]}`, with `enabled` defaulting to `[]`.
 
 `--file-root`, `--shell`, `--http-max-sessions` and `--http-session-idle-ms` have been removed and now fail as unknown options. Remove them from launch configurations; use `-w` / `-d` for file authorization. Without shell initialization configured, Linux uses the normal `SHELL` environment; Windows selects PowerShell or CMD automatically as described below. There is no compatibility fallback.
+
+### Workspace teams (custom MCP requests)
+
+Look for `"cc.qqxing/teams": {version: 1, writable: boolean}` in both `capabilities.extensions` and `capabilities.experimental`. This capability needs no Files, Terminal or DATA opt-in and registers no model tools. Use the `cc.qqxing/teams/v1/` prefix:
+
+- `list {}` → `{teams: [{team, revision}], agents, warnings?}`. Only `--working-dir` is scanned, never extra roots or global profiles. Invalid, oversized or linked entries are skipped.
+- `save {team, revision: null}` creates only. To update, send the last `revision` instead; keep the returned `{team, revision}`. `delete {teamId, revision}` → `{ok: true}`. Only write when `writable`; on `VERSION_CONFLICT`, reload and reconcile.
+
+Import/export by copying `.staff/teams/<id>/team.json` (UTF-8, at most 256 KiB, directory named after the team UUID). This one atomic file contains no revision token or local bindings. Example:
+
+```json
+{"version":1,"id":"b29eba82-b50d-49d7-86bb-cb7e443d3c4a","name":"Review team","description":"","allowFork":false,"members":[{"id":"c676bf82-a265-4510-96ac-e47fb040e14c","name":"Reviewer","mode":"primary","description":"","system_prompt":"Review changes and report risks."}]}
+```
+
+Team names are trimmed (1–80 characters). Use 1–32 members with unique UUIDs, exactly one `primary` and otherwise `subagent`. Member names use 1–48 Unicode letters, numbers, `_` or `-`, unique ignoring case and excluding `fork` and `parent`. Descriptions are limited to 500 characters and prompts to 32,000.
+
+Optional `.staff/agents/*.md` templates use `---` delimited YAML (`name` of 1–256 characters, `description`, `mode: primary | subagent | all`) and the body as `system_prompt`. When copying, assign a fresh member UUID, select a member mode and validate the name. Later edits to the template do not change the team.
 
 ### Independent file workspace
 

@@ -198,7 +198,7 @@ token。这里使用服务端共享 token，不提供 OAuth 流程。
 
 以下描述 staff-mcp 2.3.0；扩展仍须显式启用，npm 发布不会自动升级宿主或运行端点。
 
-扩展**默认全关**。通过 `--extensions files`、`--extensions terminal` 或 `--extensions files,terminal` 启用；apps/data 依赖及 terminal 对 streams v1 的声明自动计算，无需单独选择。禁用能力不声明对应 manifest 条目、不注册对应 UI Resource 或业务 handler；全关时无扩展 manifest、应用数据 listener/session，普通 MCP 工具和非 UI Resources 保留。HTTP 模式仍监听原 MCP 服务。
+Files 和 Terminal 应用扩展**默认全关**。通过 `--extensions files`、`--extensions terminal` 或 `--extensions files,terminal` 启用；apps/data 依赖及 terminal 对 streams v1 的声明自动计算，无需单独选择。禁用能力不声明对应 manifest 条目、不注册对应 UI Resource 或业务 handler；全关时无扩展 manifest、应用数据 listener/session，普通 MCP 工具和非 UI Resources 保留。HTTP 模式仍监听原 MCP 服务。
 
 ```bash
 # 仅文件应用，默认 main 根为 --working-dir
@@ -215,6 +215,23 @@ node /path/to/staff-mcp/dist/src/index.js --extensions files -d /
 files 启用时直接复用标准工具目录授权：`main` 是 `--working-dir`，其后按解析、去重后的 `--allowed-dir` 顺序生成 `extra1`、`extra2` 等根。显式 `-d` 授权因此也在文件 UI 可见，不自动添加系统根。相对目录按启动进程 cwd 解析。`-d /` 是向工具及文件应用显式授权 staff 身份可见的文件系统，仍受 OS 权限约束，不提权，也不是 shell 沙箱。库接口 [`ExtensionOptions`](src/extensions/config.ts) 为 `{enabled?:('files'|'terminal')[]}`，默认 `[]`。
 
 `--file-root`、`--shell`、`--http-max-sessions`、`--http-session-idle-ms` 已删除，传入时明确报 unknown option。请从启动配置移除，文件目录改用 `-w` / `-d`；未配置 shell 初始化时，Linux 使用正常的 `SHELL` 环境变量，Windows 按下文规则自动选择 PowerShell 或 CMD；不提供兼容回退。
+
+### 工作区团队（MCP 自定义 RPC）
+
+在服务端 `capabilities.extensions` 和 `capabilities.experimental` 中查找 `"cc.qqxing/teams": {version: 1, writable: boolean}`。无需启用 Files、Terminal 或 DATA，不注册模型工具。以 `cc.qqxing/teams/v1/` 为前缀调用：
+
+- `list {}` → `{teams: [{team, revision}], agents, warnings?}`。只查看 `--working-dir`，不读取额外授权目录或全局角色。损坏、超限或链接文件会跳过。
+- `save {team, revision: null}` 仅新建；编辑时传回上次的 `revision`，返回新的 `{team, revision}`。`delete {teamId, revision}` → `{ok: true}`。只在 `writable` 为真时写入；遇到 `VERSION_CONFLICT` 应重新列出并核对，不能强制覆盖。
+
+导入或导出只需复制 `.staff/teams/<id>/team.json`（UTF-8，最多 256 KiB，目录名与团队 UUID 一致）。文件原子写入，不含版本令牌或本地绑定。示例：
+
+```json
+{"version":1,"id":"b29eba82-b50d-49d7-86bb-cb7e443d3c4a","name":"审阅组","description":"","allowFork":false,"members":[{"id":"c676bf82-a265-4510-96ac-e47fb040e14c","name":"审阅者","mode":"primary","description":"","system_prompt":"检查变更并报告风险。"}]}
+```
+
+团队名去除首尾空白后为 1–80 个字符。成员 1–32 人，UUID 不重复，恰有一名 `primary`，其余为 `subagent`。成员名只含 1–48 个 Unicode 字母、数字、`_` 或 `-`，忽略大小写不得重复或使用 `fork`、`parent`。描述最多 500 字符，指令最多 32,000 字符。
+
+可选的 `.staff/agents/*.md` 以 `---` 包裹 YAML 头（`name` 为 1–256 个字符、`description`、`mode: primary | subagent | all`），正文作为 `system_prompt`。复制时分配新成员 UUID，选择成员模式并校验名称；源文件后续变化不会影响团队。
 
 ### 独立文件工作区
 
