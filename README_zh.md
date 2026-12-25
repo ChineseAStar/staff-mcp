@@ -231,7 +231,21 @@ files 启用时直接复用标准工具目录授权：`main` 是 `--working-dir`
 
 团队名去除首尾空白后为 1–80 个字符。成员 1–32 人，UUID 不重复，恰有一名 `primary`，其余为 `subagent`。成员名只含 1–48 个 Unicode 字母、数字、`_` 或 `-`，忽略大小写不得重复或使用 `fork`、`parent`。描述最多 500 字符，指令最多 32,000 字符。
 
-可选的 `.staff/agents/*.md` 以 `---` 包裹 YAML 头（`name` 为 1–256 个字符、`description`、`mode: primary | subagent | all`），正文作为 `system_prompt`。复制时分配新成员 UUID，选择成员模式并校验名称；源文件后续变化不会影响团队。
+`cc.qqxing/teams/v1/list` 的 `agents` 仍仅供复制，只含 `name`、`mode`、`description` 和去掉首尾空白的 `system_prompt`。复制时分配新成员 UUID，选择成员模式并校验名称；源文件后续变化不会影响团队。
+
+### 工作区独立 Agent（MCP 自定义 RPC）
+
+单独检查 `capabilities.extensions["cc.qqxing/agents"]`（旧版回退到 `capabilities.experimental`）的 `{version: 1, writable: boolean}`，不能从 teams 推断权限。无需启用 Files、Terminal 或 DATA，不注册模型工具。以 `cc.qqxing/agents/v1/` 为前缀调用：
+
+- `list {}` → `{agents: [{id: string, revision: string, agent, editable: boolean}], warnings?: string[]}`。
+- `save {id, agent, revision: string | null}` → `{id, revision, agent, editable}`。`null` 仅新建，编辑时原样传回该文件最近一次的 `revision`。
+- `delete {id, revision: string}` → `{ok: true}`，只删除指定文件。
+
+只管理 `--working-dir` 下的 `.staff/agents/<id>.md`（UTF-8，最多 256 KiB）。创建者指定不含 `.md` 的 `id`，只用 Unicode 字母、数字、`_` 或 `-`，最多 252 个 UTF-8 字节，排除 Windows 设备名。已有安全文件名原样使用，兼容内部空格和点。展示名可以重复，修改 `name` 不会改文件名。损坏、超限或符号链接文件会跳过并告警。
+
+`agent` 只含 `name`、`mode`（`primary`、`subagent` 或 `all`）、`description`（最多 500 字符）和 `system_prompt`（最多 32,000 字符）。前三项写入 `---` 包裹的 YAML 头，指令为 Markdown 正文。写入时名称须符合团队成员名约束，忽略大小写排除 `fork`、`parent`。旧定义的名称仍可读取至 256 字符。
+
+仅在线且 `writable` 时可写。`editable: false` 的条目不可修改或删除，包括只读文件、含未知元数据、YAML 注释等无法无损编辑的定义，建议复制四个字段到新 ID。遇到 `VERSION_CONFLICT` 应重新列出并核对，不强制覆盖或自动重放。
 
 ### 独立文件工作区
 

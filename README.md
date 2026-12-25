@@ -237,7 +237,21 @@ Import/export by copying `.staff/teams/<id>/team.json` (UTF-8, at most 256 KiB, 
 
 Team names are trimmed (1–80 characters). Use 1–32 members with unique UUIDs, exactly one `primary` and otherwise `subagent`. Member names use 1–48 Unicode letters, numbers, `_` or `-`, unique ignoring case and excluding `fork` and `parent`. Descriptions are limited to 500 characters and prompts to 32,000.
 
-Optional `.staff/agents/*.md` templates use `---` delimited YAML (`name` of 1–256 characters, `description`, `mode: primary | subagent | all`) and the body as `system_prompt`. When copying, assign a fresh member UUID, select a member mode and validate the name. Later edits to the template do not change the team.
+`cc.qqxing/teams/v1/list` still returns copy-only `agents` with just `name`, `mode`, `description` and the trimmed `system_prompt`. When copying, assign a fresh member UUID, select a member mode and validate the name. Editing the original does not change the team.
+
+### Workspace agents (custom MCP requests)
+
+Check `capabilities.extensions["cc.qqxing/agents"]` (legacy fallback: `capabilities.experimental`) for `{version: 1, writable: boolean}` independently of teams. No Files, Terminal or DATA opt-in or model tools are involved. Use the `cc.qqxing/agents/v1/` prefix:
+
+- `list {}` → `{agents: [{id: string, revision: string, agent, editable: boolean}], warnings?: string[]}`.
+- `save {id, agent, revision: string | null}` → `{id, revision, agent, editable}`. Use `null` only to create; updates require the last opaque revision of that file.
+- `delete {id, revision: string}` → `{ok: true}`. Only the selected file is removed.
+
+Each file is `--working-dir/.staff/agents/<id>.md` (UTF-8, at most 256 KiB). Callers choose a new `id` without `.md`: Unicode letters, numbers, `_` or `-`, up to 252 UTF-8 bytes, excluding Windows device names. Use existing safe basenames verbatim, including internal spaces and dots. Display names can repeat; changing `name` never renames a file. Invalid, oversized or symlinked files are skipped with warnings.
+
+`agent` contains exactly `name`, `mode` (`primary`, `subagent` or `all`), `description` (up to 500 characters) and `system_prompt` (up to 32,000 characters). The first three fields use `---` delimited YAML; the prompt is the Markdown body. Writes require a valid team member name, excluding `fork` and `parent` regardless of case. Legacy names up to 256 characters remain readable.
+
+Write only when online and `writable`. Entries with `editable: false` cannot be changed or deleted, including read-only files or definitions with unknown metadata, YAML comments or other content that cannot round-trip. Copy the four fields to a new ID instead. On `VERSION_CONFLICT` reload and reconcile; never force or replay a write.
 
 ### Independent file workspace
 
