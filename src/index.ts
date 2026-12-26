@@ -22,7 +22,6 @@ import {
     STAFF_SKILLS_DIR,
     STAFF_PROFILES_DIR,
 } from './utils/paths.js';
-import { ensureRipgrep } from './utils/tool-utils.js';
 import { configureGlobalProxy } from './utils/proxy.js';
 import {
     dockerPrivatePaths,
@@ -481,15 +480,6 @@ program
         // -------------------------------------------------------------
 
         ensureStaffDirs();
-
-        // Pre-warm ripgrep: trigger background install if not present, so it's
-        // likely ready by the time the first search_workspace call happens.
-        ensureRipgrep().catch((err) => {
-            console.error(
-                '[staff-mcp] Background ripgrep install failed:',
-                err.message,
-            );
-        });
 
         const workingDir = path.resolve(options.workingDir);
         const allowedDirs = options.allowedDir.map((d: string) =>

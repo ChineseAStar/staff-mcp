@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Mark the three workspace file tools with `_meta["cc.qqxing/workspace"] = 1`. Use `read_file` with an explicit path for directories as well as files. Separate directory, deletion and search tools are removed; refresh tool discovery after upgrading.
+
 ## 2.4.6 — 2026-12-24
 
 - Sort directories before files and symlinks before slicing file-manager pages. Load the next page as a visible branch approaches its end, retaining manual loading and per-directory retry.

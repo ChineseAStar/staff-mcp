@@ -202,7 +202,7 @@ In `src/transports/reverse/`, `WsTransport.ts` implements the SDK transport, `ht
 
 ## 🛠️ Core Capabilities
 
-The behavior below describes staff-mcp 2.3.0. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
+The behavior below describes the current source. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
 
 The Files and Terminal app extensions are **off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
 
@@ -221,6 +221,17 @@ node /path/to/staff-mcp/dist/src/index.js --extensions files -d /
 With files enabled, roots reuse the standard tool authorization: `main` is `--working-dir`, followed by the resolved, deduplicated `--allowed-dir` directories in order as `extra1`, `extra2`, etc. Explicit `-d` authorization is therefore visible in the file UI as well as tools; no system root is added automatically. Relative directories resolve from the launching process cwd. `-d /` explicitly authorizes the filesystem visible to staff for both tools and files, subject to OS permissions; it grants no OS privileges or shell sandbox. The library accepts [`ExtensionOptions`](src/extensions/config.ts): `{enabled?:('files'|'terminal')[]}`, with `enabled` defaulting to `[]`.
 
 `--file-root`, `--shell`, `--http-max-sessions` and `--http-session-idle-ms` have been removed and now fail as unknown options. Remove them from launch configurations; use `-w` / `-d` for file authorization. Without shell initialization configured, Linux uses the normal `SHELL` environment; Windows selects PowerShell or CMD automatically as described below. There is no compatibility fallback.
+
+### Workspace file tools
+
+ChatAI discovers these three tools by `_meta["cc.qqxing/workspace"] = 1` on their definitions. The marker grants no permissions. The names stay the same for existing grants. Rediscover tools after upgrading: directory reads now use `read_file`, and separate workspace search and deletion tools are no longer offered. Resources, the Files App and files v1 are independent.
+
+- `read_file(path, maxChars?, startLine?, startColumn?, endLine?, limit?, offset?)` requires `path`. Use `"."` for the workspace root.
+  - **Directory:** `limit` defaults to 1,000 entries (maximum 1,000); `offset` starts at 0. Each page ends with `[Page]`. If `hasMore:true`, use the returned `offset` with the same path. Empty and final pages report `hasMore:false`.
+  - **Text:** `maxChars` limits the body. Lines and UTF-16 columns start at 1; `endLine` is inclusive. Only unfinished text ends with `[Page]`: pass its fields with the same path to continue. Text and directory pages each fit within 50,000 UTF-16 units including the footer.
+  - **Image:** PNG, JPEG, GIF and WebP are returned as images without pagination.
+- `write_file(path, content)` creates or overwrites a file.
+- `edit_file_by_replace(path, oldText, newText)` replaces a block of text.
 
 ### Workspace teams (custom MCP requests)
 
@@ -363,8 +374,6 @@ Each of the four native command tools carries `_meta["cc.qqxing/commands"] = 1` 
 Modern calls declaring `io.modelcontextprotocol/tasks` on that request wait at most 100 ms on launch, never longer than `waitMs`. Unfinished commands return the SDK `resultType:"task"` handle. Its **same `taskId`** works with the read/stop tools and `tasks/get` or `tasks/cancel`. Other calls, including legacy clients, wait the full requested window and get a running snapshot on timeout. Ordinary results include text and `structuredContent`. A snapshot contains `{taskId?,status,exitCode,signal,elapsedMs,totalChars,droppedPrefixChars?,output,nextCursor?,truncated?,hasMore?}`. Only retained results include `taskId` and `nextCursor`. The list is not execution history. Stopping is terminal, not a pause; statuses are `running | stopping | exited | stopped | spawn_failed`. Nonzero exits and spawn failures are execution tool errors, not protocol failures. Cursors belong to one command. An expired cursor returns an error, not a repeated page. Omit `cursor` to read from the oldest retained text. Only the page size clipping the requested text sets `truncated:true`. `tail` selects the last N retained lines, not characters; omit `cursor` with it. Without either, reading starts at the oldest retained text. If `hasMore:true`, continue reading with `nextCursor` before discarding the handle.
 
 Each Staff process accepts up to 32 running or stopping commands; further launches are rejected before spawning. Each command retains the latest 500,000 UTF-16 code units of output regardless of how many writes produced it. `totalChars` counts all output and `droppedPrefixChars` appears only after eviction and counts the permanently evicted prefix, not text omitted by `tail` or pagination. The 50,000-unit page budget includes space for metadata. `maxChars` limits only the current response: `execute_command` can request a smaller first page without affecting later `read_command` calls.
-
-`read_file` accepts `maxChars` for text. Only non-final pages append a `[Page]` line containing the next read arguments for the same path. `list_dir` and `search_workspace` accept `limit` (at most 1,000 entries or 500 matches) and end with a `[Page]` line. Only `hasMore:true` includes a continuation `offset`. Empty and final pages report `hasMore:false`. The 50,000-unit response cap may shorten any page.
 
 Finished background or paged results have a separate in-memory budget of 100 commands and 16,000,000 UTF-16 code units of logs. Exceeding either limit evicts the oldest finished results first. Results expire one hour after completion or earlier on connection cleanup. Fully delivered synchronous results do not occupy history slots. Limits are shared, but access remains owner-specific.
 
