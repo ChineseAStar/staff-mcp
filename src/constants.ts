@@ -1,8 +1,5 @@
 // Standard tool bodies use JS string lengths (UTF-16 code units), not bytes.
 export const CHARACTER_LIMIT = 50_000;
-export const SEARCH_MAX_COLUMNS = 500;
-export const SEARCH_MAX_MATCHES = 500;
-export const LIST_MAX_ENTRIES = 1_000;
 
 // --- Image reading support ---
 

@@ -21,6 +21,8 @@
 
 ## 兼容性与配套升级
 
+**版本 2.4.7：** 工作区 Agent 和团队通过专用 MCP 请求管理。升级后请刷新工具列表。原 `list_dir` 改用 `read_file`（根目录传 `path: "."`），移除 `search_workspace` 和 `delete_file`，搜索和删除改用环境中已有的 Shell 命令。staff-mcp 不再安装 ripgrep。
+
 **2.4.1 版本：** reverse 仅使用 WebSocket，先升级 chat-ai 并确保代理支持 Upgrade。无需传协议参数，旧命令里的 `--reverse-transport ws` 仍可用。若宿主仍需 SSE，请固定 `staff-mcp@2.4.0` 并省略该参数。
 
 **2.3.0 版本：** `execute_command` 使用 `waitMs` 代替 `timeout`，原 `manage_background_task` 拆分为 `read_command`、`stop_command`、`list_commands`。升级后请重新连接并刷新工具目录。文件、搜索和目录读取支持分页。
@@ -196,9 +198,9 @@ token。这里使用服务端共享 token，不提供 OAuth 流程。
 
 ## 🛠️ 核心能力
 
-以下描述 staff-mcp 2.3.0；扩展仍须显式启用，npm 发布不会自动升级宿主或运行端点。
+以下描述当前源码；扩展仍须显式启用，npm 发布不会自动升级宿主或运行端点。
 
-扩展**默认全关**。通过 `--extensions files`、`--extensions terminal` 或 `--extensions files,terminal` 启用；apps/data 依赖及 terminal 对 streams v1 的声明自动计算，无需单独选择。禁用能力不声明对应 manifest 条目、不注册对应 UI Resource 或业务 handler；全关时无扩展 manifest、应用数据 listener/session，普通 MCP 工具和非 UI Resources 保留。HTTP 模式仍监听原 MCP 服务。
+Files 和 Terminal 应用扩展**默认全关**。通过 `--extensions files`、`--extensions terminal` 或 `--extensions files,terminal` 启用；apps/data 依赖及 terminal 对 streams v1 的声明自动计算，无需单独选择。禁用能力不声明对应 manifest 条目、不注册对应 UI Resource 或业务 handler；全关时无扩展 manifest、应用数据 listener/session，普通 MCP 工具和非 UI Resources 保留。HTTP 模式仍监听原 MCP 服务。
 
 ```bash
 # 仅文件应用，默认 main 根为 --working-dir
@@ -215,6 +217,48 @@ node /path/to/staff-mcp/dist/src/index.js --extensions files -d /
 files 启用时直接复用标准工具目录授权：`main` 是 `--working-dir`，其后按解析、去重后的 `--allowed-dir` 顺序生成 `extra1`、`extra2` 等根。显式 `-d` 授权因此也在文件 UI 可见，不自动添加系统根。相对目录按启动进程 cwd 解析。`-d /` 是向工具及文件应用显式授权 staff 身份可见的文件系统，仍受 OS 权限约束，不提权，也不是 shell 沙箱。库接口 [`ExtensionOptions`](src/extensions/config.ts) 为 `{enabled?:('files'|'terminal')[]}`，默认 `[]`。
 
 `--file-root`、`--shell`、`--http-max-sessions`、`--http-session-idle-ms` 已删除，传入时明确报 unknown option。请从启动配置移除，文件目录改用 `-w` / `-d`；未配置 shell 初始化时，Linux 使用正常的 `SHELL` 环境变量，Windows 按下文规则自动选择 PowerShell 或 CMD；不提供兼容回退。
+
+### 工作区文件工具
+
+ChatAI 通过工具定义上的 `_meta["cc.qqxing/workspace"] = 1` 发现以下三个工具。标记不授予权限，工具沿用原名以继承已有授权。升级后请刷新工具目录：目录改由 `read_file` 读取，不再提供独立的工作区搜索和删除工具。资源、Files App 和 files v1 不受影响。
+
+- `read_file(path, maxChars?, startLine?, startColumn?, endLine?, limit?, offset?)` 必填 `path`，读取工作区根目录传 `"."`。
+  - **目录**：`limit` 默认且最多 1,000 项，`offset` 从 0 开始。每页末行都有 `[Page]`；`hasMore:true` 时用原路径和返回的 `offset` 续读，空页和末页返回 `hasMore:false`。
+  - **文本**：`maxChars` 限制正文长度。行号与 UTF-16 列号从 1 开始，包含 `endLine` 指定的行。仅未读完时末行附 `[Page]`，用原路径和其中的参数续读。文本和目录每页含页尾最多 50,000 个 UTF-16 码元。
+  - **图片**：PNG、JPEG、GIF 和 WebP 直接返回图片，不分页。
+- `write_file(path, content)` 创建或覆盖文件。
+- `edit_file_by_replace(path, oldText, newText)` 替换指定文本块。
+
+### 工作区团队（MCP 自定义 RPC）
+
+在服务端 `capabilities.extensions` 和 `capabilities.experimental` 中查找 `"cc.qqxing/teams": {version: 1, writable: boolean}`。无需启用 Files、Terminal 或 DATA，不注册模型工具。以 `cc.qqxing/teams/v1/` 为前缀调用：
+
+- `list {}` → `{teams: [{team, revision}], agents, warnings?}`。只查看 `--working-dir`，不读取额外授权目录或全局角色。损坏、超限或链接文件会跳过。
+- `save {team, revision: null}` 仅新建；编辑时传回上次的 `revision`，返回新的 `{team, revision}`。`delete {teamId, revision}` → `{ok: true}`。只在 `writable` 为真时写入；遇到 `VERSION_CONFLICT` 应重新列出并核对，不能强制覆盖。
+
+导入或导出只需复制 `.staff/teams/<id>/team.json`（UTF-8，最多 256 KiB，目录名与团队 UUID 一致）。文件原子写入，不含版本令牌或本地绑定。示例：
+
+```json
+{"version":1,"id":"b29eba82-b50d-49d7-86bb-cb7e443d3c4a","name":"审阅组","description":"","allowFork":false,"members":[{"id":"c676bf82-a265-4510-96ac-e47fb040e14c","name":"审阅者","mode":"primary","description":"","system_prompt":"检查变更并报告风险。"}]}
+```
+
+团队名去除首尾空白后为 1–80 个字符。成员 1–32 人，UUID 不重复，恰有一名 `primary`，其余为 `subagent`。成员名只含 1–48 个 Unicode 字母、数字、`_` 或 `-`，忽略大小写不得重复或使用 `fork`、`parent`。描述最多 500 字符，指令最多 32,000 字符。
+
+`cc.qqxing/teams/v1/list` 的 `agents` 仍仅供复制，只含 `name`、`mode`、`description` 和去掉首尾空白的 `system_prompt`。复制时分配新成员 UUID，选择成员模式并校验名称；源文件后续变化不会影响团队。
+
+### 工作区独立 Agent（MCP 自定义 RPC）
+
+单独检查 `capabilities.extensions["cc.qqxing/agents"]`（旧版回退到 `capabilities.experimental`）的 `{version: 1, writable: boolean}`，不能从 teams 推断权限。无需启用 Files、Terminal 或 DATA，不注册模型工具。以 `cc.qqxing/agents/v1/` 为前缀调用：
+
+- `list {}` → `{agents: [{id: string, revision: string, agent, editable: boolean}], warnings?: string[]}`。
+- `save {id, agent, revision: string | null}` → `{id, revision, agent, editable}`。`null` 仅新建，编辑时原样传回该文件最近一次的 `revision`。
+- `delete {id, revision: string}` → `{ok: true}`，只删除指定文件。
+
+只管理 `--working-dir` 下的 `.staff/agents/<id>.md`（UTF-8，最多 256 KiB）。创建者指定不含 `.md` 的 `id`，只用 Unicode 字母、数字、`_` 或 `-`，最多 252 个 UTF-8 字节，排除 Windows 设备名。已有安全文件名原样使用，兼容内部空格和点。展示名可以重复，修改 `name` 不会改文件名。损坏、超限或符号链接文件会跳过并告警。
+
+`agent` 只含 `name`、`mode`（`primary`、`subagent` 或 `all`）、`description`（最多 500 字符）和 `system_prompt`（最多 32,000 字符）。前三项写入 `---` 包裹的 YAML 头，指令为 Markdown 正文。写入时名称须符合团队成员名约束，忽略大小写排除 `fork`、`parent`。旧定义的名称仍可读取至 256 字符。
+
+仅在线且 `writable` 时可写。`editable: false` 的条目不可修改或删除，包括只读文件、含未知元数据、YAML 注释等无法无损编辑的定义，建议复制四个字段到新 ID。遇到 `VERSION_CONFLICT` 应重新列出并核对，不强制覆盖或自动重放。
 
 ### 独立文件工作区
 
@@ -327,8 +371,6 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 现代请求逐次声明官方 `io.modelcontextprotocol/tasks` 后，启动只等不超过 100 ms 的快速窗口（也不超过 `waitMs`）。未完成则返回 SDK 的 `resultType:"task"` 句柄，**相同的 `taskId`** 可直接读取、停止或通过 `tasks/get`、`tasks/cancel` 跟进。未声明的请求和 legacy 客户端按完整窗口等待，超时返回运行中快照。普通结果同时提供文本和 `structuredContent`；命令快照包含 `{taskId?,status,exitCode,signal,elapsedMs,totalChars,droppedPrefixChars?,output,nextCursor?,truncated?,hasMore?}`。仅仍可追踪的结果返回 `taskId` 和 `nextCursor`；任务列表不是完整执行历史，停止不是暂停，不能恢复。状态为 `running | stopping | exited | stopped | spawn_failed`。非零退出或启动失败是执行工具错误，不是协议失败。游标只属于该命令。传入过期游标会报错，不会重复返回正文。省略 `cursor` 即可从最早保留的位置重新读取。仅当所选正文因单页容量不足而被截短时才返回 `truncated:true`。`tail` 按行选取末尾，不能同时传 `cursor`；两者都不传时从最早保留的位置开始。若有 `hasMore:true`，用 `nextCursor` 分页继续读取。
 
 每个 Staff 进程同时运行或正在停止的命令合计最多 32 条，满额拒绝新命令。每条命令保留最近 500,000 个 UTF-16 码元的日志，不受写入次数影响。`totalChars` 为累计输出量，仅在发生淘汰时返回 `droppedPrefixChars`，表示已永久淘汰的前缀长度，不含分页和 `tail` 主动跳过的内容。单页 50,000 个码元包含元数据预留空间。`maxChars` 只限制本次返回。`execute_command` 可指定较小的首屏，不会影响后续 `read_command` 的读取量。
-
-`read_file` 可用 `maxChars` 限定文本量，正文不带行号标题。仅在还有后续内容时，末行 `[Page]` 给出同一路径的续读参数。`list_dir` 和 `search_workspace` 可传 `limit`（最多 1,000 个条目或 500 条匹配），末行 `[Page]` 在 `hasMore:true` 时给出下一页的 `offset`，空页和末页明确标记 `hasMore:false`。每页同时受 50,000 个码元总上限约束。
 
 已完成的后台任务及需分页的结果单独占用历史容量，内存中最多保留 100 条，日志合计不超过 16,000,000 个 UTF-16 码元。超过任一上限时，优先淘汰最早完成的结果。结果在完成后最多保留 1 小时，连接清理时可提前释放。同步完整返回的结果不挤占名额。各连接共享容量但不共享查询权限。
 

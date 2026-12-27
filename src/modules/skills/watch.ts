@@ -44,11 +44,15 @@ export function watchProjectSkills(workingDir: string, onChange: () => void): ()
 
   const startWatcher = () => {
     if (disposed) return;
-    if (!fsSync.existsSync(projectSkillDir)) {
-      fsSync.mkdirSync(projectSkillDir, { recursive: true });
-      console.log(`[SkillTools] Created project skill dir: ${projectSkillDir}`);
-    }
     try {
+      // A read-only workspace must still start. Never bootstrap skills through a
+      // linked workspace or .staff directory, including when restarting a watch.
+      if (path.relative(path.resolve(workingDir), fsSync.realpathSync(workingDir))) return;
+      for (const dir of [path.dirname(projectSkillDir), projectSkillDir]) {
+        const stat = fsSync.lstatSync(dir, { throwIfNoEntry: false });
+        if (!stat) fsSync.mkdirSync(dir);
+        else if (!stat.isDirectory()) return;
+      }
       watcher = fsSync.watch(projectSkillDir, { recursive: true }, handleWatchEvent);
       console.log(`[SkillTools] Watching project skill dir: ${projectSkillDir}`);
       watcher.on("close", () => {

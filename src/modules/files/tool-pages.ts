@@ -1,5 +1,6 @@
 import { createReadStream } from "fs";
-import { CHARACTER_LIMIT, SEARCH_MAX_COLUMNS } from "../../constants.js";
+import { readdir } from "fs/promises";
+import { CHARACTER_LIMIT } from "../../constants.js";
 
 // Decoded UTF-8 chunks never split a pair. Keep slices that way too.
 function safeBoundary(text: string, index: number): number {
@@ -78,60 +79,24 @@ export async function readTextPage(file: string, {
   return result();
 }
 
-// Count complete rendered rows (including separators). Only a real extra row
-// triggers a continuation, and it belongs to the next page.
-export class ResultPage {
-  private readonly rows: string[] = [];
-  private length = 0;
-  private seen = 0;
-  private more = false;
-  private clipped = false;
+export async function readDirectoryPage(directory: string, offset: number, limit: number) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  // Stable offsets independent of filesystem enumeration order.
+  entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const rows = entries.slice(offset, offset + limit).map(entry =>
+    `${entry.isDirectory() ? "[DIR]" : "[FILE]"} ${entry.name}`
+  );
+  const last = '[Page] {"hasMore":false}';
+  if (!rows.length) return (offset ? "No more results." : "(Directory is empty)") + "\n" + last;
 
-  constructor(private readonly offset: number, private readonly limit: number) {}
-
-  addMatch(file: string, line: string | number, text: string, match: number): boolean {
-    const prefix = `${file}:${line} - `;
-    const trimmed = text.trim();
-    if (trimmed.length <= SEARCH_MAX_COLUMNS) return this.add(prefix + trimmed);
-
-    const center = match - (text.length - text.trimStart().length);
-    const start = Math.max(0, Math.min(center - Math.floor(SEARCH_MAX_COLUMNS / 2), trimmed.length - SEARCH_MAX_COLUMNS));
-    const end = start + SEARCH_MAX_COLUMNS;
-    const left = start > 0 ? "..." : "";
-    const right = end < trimmed.length ? "..." : "";
-    let from = start + left.length;
-    if (safeBoundary(trimmed, from) !== from) from++;
-    const snippet = trimmed.slice(from, safeBoundary(trimmed, end - right.length));
-    return this.add(prefix + left + snippet + right, true);
+  // Each row needs a newline. Move whole rows to the next page to fit the footer.
+  let length = rows.reduce((total, row) => total + row.length + 1, 0);
+  const continuation = () => `[Page] ${JSON.stringify({ hasMore: true, offset: offset + rows.length })}`;
+  let note = offset + rows.length < entries.length ? continuation() : last;
+  while (length + note.length > CHARACTER_LIMIT) {
+    if (rows.length === 1) throw new Error("Result row exceeds the page size.");
+    length -= rows.pop()!.length + 1;
+    note = continuation();
   }
-
-  add(row: string, clipped = false): boolean {
-    if (this.seen++ < this.offset) return true;
-    const length = this.length + (this.rows.length ? 1 : 0) + row.length;
-    if (this.rows.length >= this.limit || length > CHARACTER_LIMIT) {
-      this.more = true;
-      return false;
-    }
-    this.clipped ||= clipped;
-    this.rows.push(row);
-    this.length = length;
-    return true;
-  }
-
-  render(empty: string, suffix = ""): string {
-    const last = '\n[Page] {"hasMore":false}';
-    if (!this.rows.length) return (this.offset ? "No more results." : empty) + suffix + last;
-    if (this.clipped) suffix += "\n... [For clipped lines, use read_file with the shown path and set startLine and endLine to the line number.]";
-    let count = this.rows.length;
-    let length = this.length + suffix.length;
-    const continuation = () => `\n[Page] ${JSON.stringify({ hasMore: true, offset: this.offset + count })}`;
-    let note = this.more ? continuation() : last;
-    // Move whole rows to the next page rather than clipping a path or cursor.
-    while (length + note.length > CHARACTER_LIMIT) {
-      if (count === 1) throw new Error("Result row exceeds the page size.");
-      length -= this.rows[--count].length + 1;
-      note = continuation();
-    }
-    return this.rows.slice(0, count).join("\n") + suffix + note;
-  }
+  return rows.join("\n") + "\n" + note;
 }

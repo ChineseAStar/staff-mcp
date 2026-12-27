@@ -21,6 +21,8 @@ This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2).
 
 ## Compatibility and coordinated upgrades
 
+**Version 2.4.7:** Workspace agents and teams are available through dedicated MCP requests. Refresh tool discovery after upgrading. Replace `list_dir` with `read_file` (use `path: "."` for the root). `search_workspace` and `delete_file` are removed. Use available shell commands instead; staff-mcp no longer installs ripgrep.
+
 **Version 2.4.1:** reverse uses WebSocket only. Upgrade chat-ai and enable WebSocket forwarding first. No protocol flag is needed. Existing `--reverse-transport ws` commands still work. For an SSE-only host pin `staff-mcp@2.4.0` and omit the flag.
 
 **Version 2.3.0:** `execute_command` uses `waitMs` instead of `timeout`. Replace `manage_background_task` with `read_command`, `stop_command` and `list_commands`. Reconnect and rediscover tools after upgrading. File, search and directory reads now support bounded pages.
@@ -202,9 +204,9 @@ In `src/transports/reverse/`, `WsTransport.ts` implements the SDK transport, `ht
 
 ## 🛠️ Core Capabilities
 
-The behavior below describes staff-mcp 2.3.0. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
+The behavior below describes the current source. Extensions remain opt-in; npm publication alone does not upgrade a host or running endpoint.
 
-Extensions are **all off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
+The Files and Terminal app extensions are **off by default**. Use `--extensions files`, `--extensions terminal`, or `--extensions files,terminal`; apps/data dependencies and terminal's streams v1 manifest are added automatically, not selected separately. Disabled features advertise no manifest entry and register no corresponding UI Resource or business handler. With both off there is no extension manifest or application data listener/session; ordinary MCP tools and non-UI Resources remain. HTTP mode still opens its normal MCP listener.
 
 ```bash
 # Files only, with the default main root at --working-dir
@@ -221,6 +223,48 @@ node /path/to/staff-mcp/dist/src/index.js --extensions files -d /
 With files enabled, roots reuse the standard tool authorization: `main` is `--working-dir`, followed by the resolved, deduplicated `--allowed-dir` directories in order as `extra1`, `extra2`, etc. Explicit `-d` authorization is therefore visible in the file UI as well as tools; no system root is added automatically. Relative directories resolve from the launching process cwd. `-d /` explicitly authorizes the filesystem visible to staff for both tools and files, subject to OS permissions; it grants no OS privileges or shell sandbox. The library accepts [`ExtensionOptions`](src/extensions/config.ts): `{enabled?:('files'|'terminal')[]}`, with `enabled` defaulting to `[]`.
 
 `--file-root`, `--shell`, `--http-max-sessions` and `--http-session-idle-ms` have been removed and now fail as unknown options. Remove them from launch configurations; use `-w` / `-d` for file authorization. Without shell initialization configured, Linux uses the normal `SHELL` environment; Windows selects PowerShell or CMD automatically as described below. There is no compatibility fallback.
+
+### Workspace file tools
+
+ChatAI discovers these three tools by `_meta["cc.qqxing/workspace"] = 1` on their definitions. The marker grants no permissions. The names stay the same for existing grants. Rediscover tools after upgrading: directory reads now use `read_file`, and separate workspace search and deletion tools are no longer offered. Resources, the Files App and files v1 are independent.
+
+- `read_file(path, maxChars?, startLine?, startColumn?, endLine?, limit?, offset?)` requires `path`. Use `"."` for the workspace root.
+  - **Directory:** `limit` defaults to 1,000 entries (maximum 1,000); `offset` starts at 0. Each page ends with `[Page]`. If `hasMore:true`, use the returned `offset` with the same path. Empty and final pages report `hasMore:false`.
+  - **Text:** `maxChars` limits the body. Lines and UTF-16 columns start at 1; `endLine` is inclusive. Only unfinished text ends with `[Page]`: pass its fields with the same path to continue. Text and directory pages each fit within 50,000 UTF-16 units including the footer.
+  - **Image:** PNG, JPEG, GIF and WebP are returned as images without pagination.
+- `write_file(path, content)` creates or overwrites a file.
+- `edit_file_by_replace(path, oldText, newText)` replaces a block of text.
+
+### Workspace teams (custom MCP requests)
+
+Look for `"cc.qqxing/teams": {version: 1, writable: boolean}` in both `capabilities.extensions` and `capabilities.experimental`. This capability needs no Files, Terminal or DATA opt-in and registers no model tools. Use the `cc.qqxing/teams/v1/` prefix:
+
+- `list {}` → `{teams: [{team, revision}], agents, warnings?}`. Only `--working-dir` is scanned, never extra roots or global profiles. Invalid, oversized or linked entries are skipped.
+- `save {team, revision: null}` creates only. To update, send the last `revision` instead; keep the returned `{team, revision}`. `delete {teamId, revision}` → `{ok: true}`. Only write when `writable`; on `VERSION_CONFLICT`, reload and reconcile.
+
+Import/export by copying `.staff/teams/<id>/team.json` (UTF-8, at most 256 KiB, directory named after the team UUID). This one atomic file contains no revision token or local bindings. Example:
+
+```json
+{"version":1,"id":"b29eba82-b50d-49d7-86bb-cb7e443d3c4a","name":"Review team","description":"","allowFork":false,"members":[{"id":"c676bf82-a265-4510-96ac-e47fb040e14c","name":"Reviewer","mode":"primary","description":"","system_prompt":"Review changes and report risks."}]}
+```
+
+Team names are trimmed (1–80 characters). Use 1–32 members with unique UUIDs, exactly one `primary` and otherwise `subagent`. Member names use 1–48 Unicode letters, numbers, `_` or `-`, unique ignoring case and excluding `fork` and `parent`. Descriptions are limited to 500 characters and prompts to 32,000.
+
+`cc.qqxing/teams/v1/list` still returns copy-only `agents` with just `name`, `mode`, `description` and the trimmed `system_prompt`. When copying, assign a fresh member UUID, select a member mode and validate the name. Editing the original does not change the team.
+
+### Workspace agents (custom MCP requests)
+
+Check `capabilities.extensions["cc.qqxing/agents"]` (legacy fallback: `capabilities.experimental`) for `{version: 1, writable: boolean}` independently of teams. No Files, Terminal or DATA opt-in or model tools are involved. Use the `cc.qqxing/agents/v1/` prefix:
+
+- `list {}` → `{agents: [{id: string, revision: string, agent, editable: boolean}], warnings?: string[]}`.
+- `save {id, agent, revision: string | null}` → `{id, revision, agent, editable}`. Use `null` only to create; updates require the last opaque revision of that file.
+- `delete {id, revision: string}` → `{ok: true}`. Only the selected file is removed.
+
+Each file is `--working-dir/.staff/agents/<id>.md` (UTF-8, at most 256 KiB). Callers choose a new `id` without `.md`: Unicode letters, numbers, `_` or `-`, up to 252 UTF-8 bytes, excluding Windows device names. Use existing safe basenames verbatim, including internal spaces and dots. Display names can repeat; changing `name` never renames a file. Invalid, oversized or symlinked files are skipped with warnings.
+
+`agent` contains exactly `name`, `mode` (`primary`, `subagent` or `all`), `description` (up to 500 characters) and `system_prompt` (up to 32,000 characters). The first three fields use `---` delimited YAML; the prompt is the Markdown body. Writes require a valid team member name, excluding `fork` and `parent` regardless of case. Legacy names up to 256 characters remain readable.
+
+Write only when online and `writable`. Entries with `editable: false` cannot be changed or deleted, including read-only files or definitions with unknown metadata, YAML comments or other content that cannot round-trip. Copy the four fields to a new ID instead. On `VERSION_CONFLICT` reload and reconcile; never force or replay a write.
 
 ### Independent file workspace
 
@@ -332,8 +376,6 @@ Each of the four native command tools carries `_meta["cc.qqxing/commands"] = 1` 
 Modern calls declaring `io.modelcontextprotocol/tasks` on that request wait at most 100 ms on launch, never longer than `waitMs`. Unfinished commands return the SDK `resultType:"task"` handle. Its **same `taskId`** works with the read/stop tools and `tasks/get` or `tasks/cancel`. Other calls, including legacy clients, wait the full requested window and get a running snapshot on timeout. Ordinary results include text and `structuredContent`. A snapshot contains `{taskId?,status,exitCode,signal,elapsedMs,totalChars,droppedPrefixChars?,output,nextCursor?,truncated?,hasMore?}`. Only retained results include `taskId` and `nextCursor`. The list is not execution history. Stopping is terminal, not a pause; statuses are `running | stopping | exited | stopped | spawn_failed`. Nonzero exits and spawn failures are execution tool errors, not protocol failures. Cursors belong to one command. An expired cursor returns an error, not a repeated page. Omit `cursor` to read from the oldest retained text. Only the page size clipping the requested text sets `truncated:true`. `tail` selects the last N retained lines, not characters; omit `cursor` with it. Without either, reading starts at the oldest retained text. If `hasMore:true`, continue reading with `nextCursor` before discarding the handle.
 
 Each Staff process accepts up to 32 running or stopping commands; further launches are rejected before spawning. Each command retains the latest 500,000 UTF-16 code units of output regardless of how many writes produced it. `totalChars` counts all output and `droppedPrefixChars` appears only after eviction and counts the permanently evicted prefix, not text omitted by `tail` or pagination. The 50,000-unit page budget includes space for metadata. `maxChars` limits only the current response: `execute_command` can request a smaller first page without affecting later `read_command` calls.
-
-`read_file` accepts `maxChars` for text. Only non-final pages append a `[Page]` line containing the next read arguments for the same path. `list_dir` and `search_workspace` accept `limit` (at most 1,000 entries or 500 matches) and end with a `[Page]` line. Only `hasMore:true` includes a continuation `offset`. Empty and final pages report `hasMore:false`. The 50,000-unit response cap may shorten any page.
 
 Finished background or paged results have a separate in-memory budget of 100 commands and 16,000,000 UTF-16 code units of logs. Exceeding either limit evicts the oldest finished results first. Results expire one hour after completion or earlier on connection cleanup. Fully delivered synchronous results do not occupy history slots. Limits are shared, but access remains owner-specific.
 
