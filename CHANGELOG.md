@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0 — 2026-12-30
+
+- Keep established nested MCP sessions across business stdio reconnects on supported chat-ai Docker environments. No automatic tool replay or container restart recovery.
+- Remove built-in LSP tools and their installation logic. Legacy `--enable-lsp` emits a warning.
+
 ## 2.4.7 — 2026-12-27
 
 - Add workspace agents and teams through the `cc.qqxing/agents` and `cc.qqxing/teams` v1 extensions. Edits and deletions check the saved revision. These requests do not add model tools.

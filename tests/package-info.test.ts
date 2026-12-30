@@ -51,8 +51,7 @@ test("MCP initialize response advertises the package version", async () => {
       process.cwd(),
       [],
       "default",
-      5,
-      false
+      5
     )();
     const client = new Client({ name: "version-test", version: "0.0.0" }, { capabilities: {} });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

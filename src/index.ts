@@ -115,7 +115,7 @@ const program = new Command();
 
 program
     .name('staff-mcp')
-    .description('MCP Server with file, shell, and LSP capabilities.')
+    .description('MCP Server with file and shell capabilities.')
     .version(STAFF_MCP_VERSION)
     .option(
         '-t, --transport <type>',
@@ -182,11 +182,7 @@ program
         'Maximum number of concurrent MCP sessions allowed',
         '5',
     )
-    .option(
-        '--enable-lsp',
-        'Enable LSP capabilities (disabled by default)',
-        false,
-    )
+    .addOption(new Option('--enable-lsp').hideHelp())
     .option(
         '--extensions <features>',
         'Enable files and/or terminal (comma-separated; all disabled by default)',
@@ -224,6 +220,11 @@ program
     .action(async (options, command) => {
         if (options.transport === 'stdio') {
             redirectStdioLogsToStderr();
+        }
+        if (options.enableLsp) {
+            console.error(
+                '[staff-mcp] Warning: --enable-lsp is ignored. Built-in LSP support has been removed. Remove this flag from your command.',
+            );
         }
         let extensions: ReturnType<typeof resolveExtensionOptions>;
         try {
@@ -439,9 +440,6 @@ program
             }
             dockerArgs.push('-r', options.profile);
             dockerArgs.push('-m', String(options.maxMcpSessions));
-            if (options.enableLsp) {
-                dockerArgs.push('--enable-lsp');
-            }
             if (extensions.enabled.length) {
                 dockerArgs.push('--extensions', extensions.enabled.join(','));
             }
@@ -487,7 +485,17 @@ program
         );
         const profile = options.profile;
         const maxMcpSessions = parseInt(options.maxMcpSessions, 10) || 5;
-        const enableLsp = !!options.enableLsp;
+        // This marker belongs only to the environment's business stdio entry.
+        // Never pass it on to commands or nested staff instances.
+        const scope = process.env.STAFF_MCP_SESSION_SCOPE;
+        delete process.env.STAFF_MCP_SESSION_SCOPE;
+        const broker =
+            scope &&
+            process.platform === 'linux' &&
+            process.env.STAFF_MCP_IS_DOCKER === '1' &&
+            options.transport === 'stdio'
+                ? { scope, maxSessions: maxMcpSessions, proxy: options.proxy }
+                : undefined;
         let serverFactory: ReturnType<typeof createServerFactory>;
         try {
             serverFactory = createServerFactory(
@@ -497,9 +505,9 @@ program
                 allowedDirs,
                 profile,
                 maxMcpSessions,
-                enableLsp,
                 extensions,
                 options.internalFilePrivatePath,
+                broker,
             );
         } catch (error) {
             command.error((error as Error).message);

@@ -6,9 +6,9 @@ import type {
 import { SecurityManager } from './security.js';
 import { registerFileTools } from './modules/files/tools.js';
 import { CommandOwners } from './modules/commands/index.js';
-import { registerLspTools } from './modules/lsp/tools.js';
 import { registerSkills, watchProjectSkills } from './modules/skills/index.js';
 import { registerTeams } from './modules/teams/extension.js';
+import type { SessionBroker } from './modules/mcp-sessions/broker.js';
 import { registerMcpClientTools } from './modules/mcp-sessions/tools.js';
 import { getMcpInstructions } from './modules/system/instructions.js';
 import * as path from 'node:path';
@@ -56,7 +56,6 @@ export interface ServerFactory {
  * @param allowedDirs Additional directories for the SecurityManager.
  * @param profile The active profile for skills and instructions.
  * @param maxMcpSessions Maximum concurrent MCP sessions allowed.
- * @param enableLsp Whether to enable LSP tools.
  * @returns An initialized McpServer instance.
  */
 export function createServerFactory(
@@ -66,9 +65,9 @@ export function createServerFactory(
     allowedDirs: string[],
     profile: string = 'default',
     maxMcpSessions: number = 5,
-    enableLsp: boolean = false,
     extensions: ExtensionOptions = {},
     privateDirectoryAliases: string[] = [],
+    broker?: SessionBroker,
 ): ServerFactory {
     const options = resolveExtensionOptions(extensions);
     const security = new SecurityManager(workingDir, allowedDirs);
@@ -96,9 +95,7 @@ export function createServerFactory(
     );
 
     // Generate instructions with system-specific details (OS, shell, etc.)
-    const instructions = getMcpInstructions(workingDir, security, {
-        enableLsp,
-    });
+    const instructions = getMcpInstructions(workingDir, security);
 
     let filesCore: FileCore | undefined;
     if (options.enabled.includes('files')) {
@@ -185,12 +182,8 @@ export function createServerFactory(
         registerFileTools(server, security, standardCore);
         commands.register(server, security);
 
-        if (enableLsp) {
-            registerLspTools(server, security);
-        }
-
         const skills = registerSkills(server, workingDir, profile, !modernHttp);
-        registerMcpClientTools(server, { maxSessions: maxMcpSessions });
+        registerMcpClientTools(server, { maxSessions: maxMcpSessions, broker });
 
         const requireExtension =
             features.files || features.terminal

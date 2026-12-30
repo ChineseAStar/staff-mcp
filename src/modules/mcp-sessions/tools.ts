@@ -7,8 +7,9 @@ import {
   SdkHttpError,
 } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import type { Transport, Tool } from "@modelcontextprotocol/server";
-import { z } from "zod";
+import type { Transport, Tool, CallToolResult } from "@modelcontextprotocol/server";
+import { invokeBroker, type SessionBroker } from "./broker.js";
+import { sessionRequest, type SessionRequest } from "./requests.js";
 import { spawn, type ChildProcess } from "child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { STAFF_MCP_VERSION } from "../../package-info.js";
@@ -176,23 +177,57 @@ async function listAllTools(client: Client, schemaValidator: AjvJsonSchemaValida
   return tools;
 }
 
-export function registerMcpClientTools(server: McpServer, options: { maxSessions: number } = { maxSessions: 5 }): void {
-  // 1. manage_mcp_session (combines start, stop, list)
+export function registerMcpClientTools(server: McpServer, options: { maxSessions: number; broker?: SessionBroker } = { maxSessions: 5 }): void {
+  async function run(request: SessionRequest, signal: AbortSignal) {
+    if (!options.broker) return runSessionRequest(request, options.maxSessions, signal);
+    try {
+      return await invokeBroker(options.broker, request, signal);
+    } catch (error) {
+      return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : "Session manager unavailable." }], isError: true };
+    }
+  }
   server.registerTool(
     "manage_mcp_session",
     {
       description: "Manage background Model Context Protocol (MCP) server processes. Actions: 'start' (requires sessionId, command, args), 'stop' (requires sessionId), 'list'.",
-      inputSchema: z.object({
-        action: z.enum(["start", "stop", "list"]).describe("The action to perform on MCP sessions."),
-        sessionId: z.string().optional().describe("A unique identifier for this session. Required for 'start' and 'stop'."),
-        command: z.string().optional().describe("Required for 'start'. The executable command to run the server."),
-        args: z.array(z.string()).optional().describe("Required for 'start'. Arguments to pass to the command."),
-        env: z.record(z.string(), z.string()).optional().describe("Optional for 'start'. Additional environment variables to pass to the command. They will be merged with the system environment."),
-        transportType: z.enum(["stdio", "http"]).optional().describe("Optional for 'start'. Transport type. Default is 'stdio'. Use 'http' for HTTP/SSE based MCP servers."),
-        port: z.number().optional().describe("Required for 'start' if transportType is 'http'. The port number the server is listening on.")
-      }).strict(),
+      inputSchema: sessionRequest.manage,
     },
-    async ({ action, sessionId, command, args, env, transportType, port }) => {
+    (args, ctx) => run({ type: "manage", args }, ctx.mcpReq.signal)
+  );
+  server.registerTool(
+    "explore_mcp_session",
+    {
+      description: "Explores the available tools exposed by a running MCP session. If toolName is provided, returns detailed schema for that tool.",
+      inputSchema: sessionRequest.explore,
+    },
+    (args, ctx) => run({ type: "explore", args }, ctx.mcpReq.signal)
+  );
+  server.registerTool(
+    "call_mcp_session_tool",
+    {
+      description: "Calls a specific tool on a running MCP session with the required JSON parameters.",
+      inputSchema: sessionRequest.call,
+    },
+    (args, ctx) => run({ type: "call", args }, ctx.mcpReq.signal)
+  );
+}
+
+export function hasSessions(): boolean {
+  return sessions.size > 0;
+}
+
+export async function closeSessions(): Promise<boolean> {
+  const results = await Promise.allSettled(Array.from(sessions.values(), session => {
+    session.status = "stopping";
+    session.startController.abort();
+    return cleanupSession(session);
+  }));
+  return results.every(result => result.status === "fulfilled" && !result.value.length);
+}
+
+export async function runSessionRequest(request: SessionRequest, maxSessions: number, signal: AbortSignal): Promise<CallToolResult> {
+  if (request.type === "manage") {
+      const { action, sessionId, command, args, env, transportType, port } = request.args;
       if (action === "start") {
         if (!sessionId || !command || !args) {
           return { content: [{ type: "text", text: "Error: 'sessionId', 'command', and 'args' are required to start a session." }], isError: true };
@@ -225,7 +260,7 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
           };
         }
 
-        if (sessions.size >= options.maxSessions) {
+        if (sessions.size >= maxSessions) {
           const activeSessions = Array.from(sessions.entries()).map(([id, s]) => 
             `- [${id}] (Command: ${s.command} ${s.args.join(" ")}) - Status: ${s.status}`
           ).join("\n");
@@ -233,7 +268,7 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
           return {
             content: [{
               type: "text", 
-              text: `Error: Maximum active MCP session limit (${options.maxSessions}) reached.\n` +
+              text: `Error: Maximum active MCP session limit (${maxSessions}) reached.\n` +
                     `Please use the 'stop' action to close an unused session before starting a new one.\n\n` +
                     `Current active sessions:\n${activeSessions}`
             }],
@@ -255,11 +290,18 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
         // Reserve both the ID and quota before spawning or yielding, for every transport.
         sessions.set(sessionId, session);
         watchClientClose(session);
-
+        const cancelStart = () => session.startController.abort(signal.reason);
+        signal.addEventListener("abort", cancelStart, { once: true });
         try {
+          signal.throwIfAborted();
           const mergedEnv = { ...process.env, ...env } as Record<string, string>;
           if (effectiveTransport === "http") {
-            const child = spawn(command, args, { stdio: "ignore", detached: true, env: mergedEnv });
+            // Docker-aware servers watch stdin for owner death. Keep that pipe
+            // attached to the session owner, never to the reconnecting Web client.
+            const child = spawn(command, args, {
+              stdio: [mergedEnv.STAFF_MCP_IS_DOCKER === "1" ? "pipe" : "ignore", "ignore", "ignore"],
+              detached: true, env: mergedEnv,
+            });
             session.process = child;
             child.unref();
             child.once("error", (err) => {
@@ -314,7 +356,7 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
           if (!session.client.transport) throw new Error("MCP connection closed during startup.");
           session.status = "ready";
           const via = effectiveTransport === "http" ? "http transport" : "stdio";
-          return { content: [{ type: "text", text: `Successfully started and connected to MCP session '${sessionId}' via ${via}. (Active sessions: ${sessions.size}/${options.maxSessions})\nUse 'explore_mcp_session' to discover available tools.` }] };
+          return { content: [{ type: "text", text: `Successfully started and connected to MCP session '${sessionId}' via ${via}. (Active sessions: ${sessions.size}/${maxSessions})\nUse 'explore_mcp_session' to discover available tools.` }] };
         } catch (err) {
           const failure = session.error || String(err);
           session.startController.abort(err);
@@ -331,6 +373,8 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
             }
           }
           return { content: [{ type: "text", text: `Failed to start MCP session '${sessionId}': ${failure}${errors.length > 0 ? `; ${errors.join("; ")}` : ""}` }], isError: true };
+        } finally {
+          signal.removeEventListener("abort", cancelStart);
         }
       } else if (action === "stop") {
         if (!sessionId) {
@@ -354,37 +398,26 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
         if (errors.length > 0) {
           return { content: [{ type: "text", text: `Failed to fully stop MCP session '${sessionId}': ${errors.join("; ")}. Session retained for cleanup retry.` }], isError: true };
         }
-        return { content: [{ type: "text", text: `Session '${sessionId}' successfully stopped. (Active sessions: ${sessions.size}/${options.maxSessions})` }] };
+        return { content: [{ type: "text", text: `Session '${sessionId}' successfully stopped. (Active sessions: ${sessions.size}/${maxSessions})` }] };
       } else if (action === "list") {
         if (sessions.size === 0) {
-          return { content: [{ type: "text", text: `No active MCP sessions. (Active sessions: 0/${options.maxSessions})` }] };
+          return { content: [{ type: "text", text: `No active MCP sessions. (Active sessions: 0/${maxSessions})` }] };
         }
-        let output = `Active MCP Sessions (${sessions.size}/${options.maxSessions}):\n`;
+        let output = `Active MCP Sessions (${sessions.size}/${maxSessions}):\n`;
         for (const [id, session] of sessions.entries()) {
           output += `- [${id}] Status: ${session.status}, Command: ${session.command} ${session.args.join(" ")}${session.error ? `, Error: ${session.error}` : ""}\n`;
         }
         return { content: [{ type: "text", text: output }] };
       }
       return { content: [{ type: "text", text: `Invalid action: ${action}` }], isError: true };
-    }
-  );
-
-  // 2. explore_mcp_session
-  server.registerTool(
-    "explore_mcp_session",
-    {
-      description: "Explores the available tools exposed by a running MCP session. If toolName is provided, returns detailed schema for that tool.",
-      inputSchema: z.object({
-        sessionId: z.string().describe("The session ID to explore"),
-        toolName: z.string().optional().describe("Optional. The specific tool name to get detailed argument schema for"),
-      }).strict(),
-    },
-    async ({ sessionId, toolName }, ctx) => {
+  }
+  if (request.type === "explore") {
+      const { sessionId, toolName } = request.args;
       try {
         const session = getReadySession(sessionId);
         
         // Fetch every page before displaying or searching the current tools.
-        const tools = await listAllTools(session.client, session.schemaValidator, ctx?.mcpReq.signal);
+        const tools = await listAllTools(session.client, session.schemaValidator, signal);
 
         if (toolName) {
           // --- Detailed view: full schema for ONE specific tool ---
@@ -466,26 +499,14 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
           isError: true
         };
       }
-    }
-  );
-
-  // 5. call_mcp_session_tool
-  server.registerTool(
-    "call_mcp_session_tool",
-    {
-      description: "Calls a specific tool on a running MCP session with the required JSON parameters.",
-      inputSchema: z.object({
-        sessionId: z.string().describe("The session ID"),
-        method: z.string().describe("The tool name to call (e.g., 'search_code')"),
-        params: z.string().optional().describe("A JSON-encoded string containing the arguments for the tool (e.g., '{\"query\": \"secret\"}')"),
-      }).strict(),
-    },
-    async ({ sessionId, method, params }, ctx) => {
+  }
+  {
+      const { sessionId, method, params } = request.args;
       try {
         const session = getReadySession(sessionId);
 
         // Validate against the complete list, including tools on later pages.
-        const tools = await listAllTools(session.client, session.schemaValidator, ctx?.mcpReq.signal);
+        const tools = await listAllTools(session.client, session.schemaValidator, signal);
         const tool = tools.find(t => t.name === method);
         
         if (!tool) {
@@ -519,7 +540,7 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
             toolDefinition: tool,
             timeout: 3600000, // 1 hour, aligned with the chat-ai MCP client. Nested long-running
             // tools manage their own lifecycle; a short cap here orphans their work.
-            signal: ctx?.mcpReq.signal, // propagate caller cancellation (e.g. user stop) to the nested call
+            signal, // propagate caller cancellation (e.g. user stop) to the nested call
           });
 
           const contentArray = [...result.content];
@@ -546,6 +567,5 @@ export function registerMcpClientTools(server: McpServer, options: { maxSessions
           isError: true
         };
       }
-    }
-  );
+  }
 }

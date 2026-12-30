@@ -4,7 +4,7 @@
 
 A next-generation Model Context Protocol (MCP) server that transforms any AI assistant into a highly capable, container-aware, and role-adaptable digital employee. 
 
-It provides secure file management, shell execution, LSP-powered code intelligence, a 5-tier Skill & Profile ecosystem, and a revolutionary **Docker Transparent Proxy Mode**.
+It provides secure file management, shell execution, a 5-tier Skill & Profile ecosystem, and a revolutionary **Docker Transparent Proxy Mode**.
 
 ---
 
@@ -20,6 +20,8 @@ This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2).
 - Tools keep complete, guarded pagination and per-call output validation through public SDK APIs. File commit/status, cancellation, existing file/PTY leases and no-replay rules are unchanged; DATA2 adds its separate business-binding lease. Standard Skills publication uses the official SDK Skills extension (Beta); legacy `skill`, `read_skill_file` and prompts remain available. The compatible host advertises authorized skill names, descriptions and sources before the first model request and loads content through two read-only built-ins.
 
 ## Compatibility and coordinated upgrades
+
+**Version 2.5.0:** On compatible chat-ai Docker environments, the business stdio entry uses a container-local session manager. The three nested MCP tools keep their existing arguments. Established child sessions survive Web reconnection, not a container restart. Stop unused sessions explicitly; the manager exits when empty. An interrupted call is not replayed. Shell commands and PTYs do not use this manager. Host, reverse, HTTP and unmarked Docker launches keep process-local behavior. The container and its OS user form one trust domain. Built-in LSP was removed; remove `--enable-lsp` from old commands.
 
 **Version 2.4.7:** Workspace agents and teams are available through dedicated MCP requests. Refresh tool discovery after upgrading. Replace `list_dir` with `read_file` (use `path: "."` for the root). `search_workspace` and `delete_file` are removed. Use available shell commands instead; staff-mcp no longer installs ripgrep.
 
@@ -343,7 +345,7 @@ Both legacy skill-reading tools and standard discovery/reads now resolve the cur
 
 Each HTTP listener admits at most **64 legacy MCP sessions plus active/closing modern DATA2 bindings combined**. Initializing legacy sessions and owners whose cleanup is pending or failed still count; successful cleanup frees admission. A full listener rejects new legacy initialization with HTTP **429** and new DATA2 configure with the extension capacity error, without evicting existing owners. The DATA2 proof registry has a separate **128 total-record** bound across active, closing and retained closed bindings, not 128 additional closed proofs. Unexpired proofs are not evicted for new owners. These bounds are independent of `--max-mcp-sessions`, which still limits managed child MCP servers and retains explicit start/stop.
 
-Legacy HTTP sessions have **no MCP idle-expiry timer**. They remain until explicit DELETE/SDK close, failed initialization, transport closure or listener shutdown; clients should close unused sessions. File/PTY leases and data-consumption deadlines remain independent. Unknown or closed legacy session IDs return HTTP **404** and do not create replacement sessions. This is not a global quota for background commands, nested MCP sessions or LSP servers.
+Legacy HTTP sessions have **no MCP idle-expiry timer**. They remain until explicit DELETE/SDK close, failed initialization, transport closure or listener shutdown; clients should close unused sessions. File/PTY leases and data-consumption deadlines remain independent. Unknown or closed legacy session IDs return HTTP **404** and do not create replacement sessions. This is not a global quota for background commands or nested MCP sessions.
 
 Modern HTTP has no MCP session ID and creates a fresh server facade per request. Files/PTY/data state belongs to the public DATA2 `control:{binding,token}` returned by configure, with a **90-second lease** renewed separately by the host. Owner proofs stay in host memory, never in the UI/model, configuration or logs; raw channel tokens and consumption ACKs are unchanged. Close, lease expiry and listener shutdown synchronously fence new business work, then wait for admitted CRUD, file preparation/I/O/commit and attachment cleanup. Opt-in reusable PTYs may outlive an individual owner within the bounded factory lifetime; true listener shutdown ends them too (see the terminal contract). Failed cleanup does not report closed or free capacity. Within bounded retention (five minutes after successful owner cleanup, subject to the original operation record lifetime), the original proof and current authorization permit only original-operation status/cleanup, not renewed access or replay. Missing/unknown records never prove non-publication. Standard tools remain usable if the MCP connection is healthy; DATA lease expiry does not reconfigure, reconnect or replay operations.
 
@@ -362,7 +364,7 @@ Out of the box, the AI assistant knows how to manage its own skills! You can sim
 > *"Install the official Anthropic canvas-design skill into my project."*
 It will securely download, configure, and reload the skill without you lifting a finger.
 
-### 4. Advanced Shell & Code Intelligence
+### 4. Advanced Shell
 
 Each of the four native command tools carries `_meta["cc.qqxing/commands"] = 1` for host aggregation, not authorization. Rediscover tools after upgrading: replace `timeout` with `waitMs` and use the separate follow-up tools below. Clients without Tasks can use all four tools.
 
@@ -381,8 +383,6 @@ Finished background or paged results have a separate in-memory budget of 100 com
 
 Stdio, reverse and legacy HTTP isolate commands by connection and clean up process groups on close. Modern HTTP shares commands across requests by listener and verified identity, independent of DATA2, session headers or client claims. The current shared bearer is one identity; without authentication everyone shares the public scope. Use separate endpoints and OS permissions for user isolation. A cancelled wait or lost response does not imply non-execution. List and read first, never replay: a new execution request may repeat side effects.
 
-- **LSP Integration**: Extract symbols, get diagnostics, go to definitions, and find references for TypeScript, Python, and more.
-  - TypeScript/JavaScript LSP keeps a local TypeScript 5.9.3 fallback toolchain. A usable workspace TypeScript is preferred; TypeScript 7 workspaces fall back because the current LSP ecosystem still depends on the tsserver API.
 - **File path boundary**: File operations check configured roots and protected paths. This is not an OS sandbox for shell commands or the optional PTY; use separately configured OS/container isolation for that boundary.
 
 ---
@@ -394,7 +394,7 @@ Stdio, reverse and legacy HTTP isolate commands by connection and clean up proce
 | `-w, --working-dir` | Staff workspace and default file root / terminal cwd; not an OS sandbox | `process.cwd()` |
 | `-d, --allowed-dir` | Extra directories authorized for tools and, when enabled, file-app roots | `[]` |
 | `-r, --profile` | The active profile for skills (e.g., android-reverse) | `default` |
-| `--enable-lsp` | Enable LSP capabilities (disabled by default) | `false` |
+| `--enable-lsp` | Legacy only. Built-in LSP has been removed. The flag is ignored with a warning on stderr; other tools remain available. Remove it from launch commands. | — |
 | `--docker` | Run inside a Docker container using this image | `undefined` |
 | `-D, --docker-args` | Extra args for `docker run` (e.g., `-e FOO=BAR`) | `[]` |
 | `-t, --transport` | Transport type (`stdio`, `http`, or `reverse`) | `stdio` |

@@ -4,9 +4,11 @@
 
 新一代模型上下文协议 (MCP) 服务器，它将普通的 AI 助手转变为一位极具能力的、支持容器化和按角色动态适配的“数字员工”。
 
-内置安全的文件管理、终端执行、基于 LSP 的代码理解能力，以及创新的 **5 级技能与档案生态系统 (Skill & Profile)** 和革命性的 **Docker 透明代理模式**。
+内置安全的文件管理、终端执行，以及创新的 **5 级技能与档案生态系统 (Skill & Profile)** 和革命性的 **Docker 透明代理模式**。
 
 ---
+
+**2.5.0：** 配套 chat-ai 的 Docker 环境中，业务 stdio 入口使用容器内独立的子 MCP 会话管理进程，三个管理工具的参数不变。已建立的子会话可跨 Web 重连保留，不能跨容器重启恢复。请显式停止不用的会话，全部停止后管理进程自动退出。中断的调用不重放，后台命令与 PTY 不由此进程托管。主机、reverse、HTTP、未启用该能力的 Docker 仍沿用进程内管理。同一容器内同一系统用户属于同一信任域。内置 LSP 已移除，旧命令请去掉 `--enable-lsp`。
 
 ## SDK／协议兼容范围 — 2.4.2
 
@@ -338,7 +340,7 @@ node /path/to/staff-mcp/dist/src/index.js --profile android-reverse
 
 每个 HTTP 监听器的 **legacy MCP sessions 与 modern DATA2 active/closing bindings 合计最多 64 个**。初始化中的 legacy 会话、清理未完成或失败的 owner 都占名额，清理成功后才释放。满额时 legacy 新初始化返回 HTTP **429**，DATA2 新 configure 返回扩展容量错误，不驱逐已有 owner。DATA2 proof registry 另限 **128 条总记录**，包含 active、closing 和保留期内 closed 记录，不是额外容纳 128 条 closed proof；不会为新 owner 驱逐未过期 proof。这些限制与受管子 MCP 的 `--max-mcp-sessions` 独立，子 MCP 显式 start/stop 不变。
 
-legacy HTTP 会话**没有 MCP 空闲回收定时器**。显式 DELETE/SDK close、初始化失败、传输关闭或监听器 shutdown 才清理；客户端应主动关闭不用的会话。文件／PTY 租约及数据消费期限仍独立生效。未知或已关闭 legacy session ID 返回 HTTP **404**，不会创建替代会话。此容量不是后台命令、受管子 MCP 或 LSP 的全局配额。
+legacy HTTP 会话**没有 MCP 空闲回收定时器**。显式 DELETE/SDK close、初始化失败、传输关闭或监听器 shutdown 才清理；客户端应主动关闭不用的会话。文件／PTY 租约及数据消费期限仍独立生效。未知或已关闭 legacy session ID 返回 HTTP **404**，不会创建替代会话。此容量不是后台命令或受管子 MCP 的全局配额。
 
 modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／PTY／data 状态归属 configure 返回的公开 DATA2 `control:{binding,token}`，具有由宿主单独续期的 **90 秒租约**。owner proof 只留宿主内存，不进入 UI／模型、配置或日志；raw channel token 和消费 ACK 保持不变。close、租约到期和 listener shutdown 同步拒绝新业务，再等待已受理 CRUD、文件准备／I/O／commit、PTY 创建／退出及 cleanup；清理失败不报告 closed、不释放容量。有限保留期内（owner 清理成功后五分钟，原操作仍受其记录期限限制），可凭原 proof 和当前授权查询原操作 status／执行 cleanup，但不能恢复操作权限或重放；unknown／记录缺失不证明未发布。健康的标准 MCP 普通工具保持可用；DATA 到期不自动 configure、重连或重放。
 
@@ -357,7 +359,7 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 > *"请帮我把 Anthropic 官方的 canvas-design 技能安装到当前项目里。"*
 它会自动帮你下载、配置并热更新技能文件，全程不需要你动手。
 
-### 4. 增强的终端与代码智能
+### 4. 增强的终端
 
 四个原生命令工具的定义均带 `_meta["cc.qqxing/commands"] = 1`，便于宿主聚合；该标记不授予权限。升级后请重新发现工具，把原 `timeout` 改为 `waitMs`，原后台管理操作改用以下独立工具。无需支持 Tasks 即可使用全部四个工具。
 
@@ -376,8 +378,6 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 
 stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组。现代 HTTP 按监听器和已验证身份跨请求共享，不依赖 DATA2、会话头或客户端自报身份；当前共享 token 对应一个身份，未鉴权时所有调用者共享公共范围。需要用户隔离时请使用独立端点和 OS 权限。取消等待或丢失响应不代表进程未启动；先列出并读取命令，不要重新执行。每次新的执行请求都可能产生新的副作用。
 
-- **LSP 深度集成**：支持提取符号 (Symbols)、获取诊断信息 (Diagnostics)、跳转定义 (Definition) 和查找引用 (References)，大幅提升 AI 理解 TypeScript/Python 等代码的能力。
-  - TypeScript/JavaScript LSP 会在 staff-mcp 工具目录保留 TypeScript 5.9.3 作为兼容回退；工作区 TypeScript 可用时仍优先使用，TypeScript 7 暂无 tsserver API 时会自动回退。
 - **文件路径边界**：文件操作校验配置 roots 和受保护路径。这不是 Shell/optional PTY 的 OS 沙盒；强隔离需另行配置 OS/容器权限。
 
 ---
@@ -389,7 +389,7 @@ stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组
 | `-w, --working-dir` | staff 工作区与默认文件 root / 终端 cwd；不是 OS 沙盒 | `process.cwd()` |
 | `-d, --allowed-dir` | 工具及已启用文件 App 共用的额外授权目录 | `[]` |
 | `-r, --profile` | 当前激活的技能档案/工种 (如 android-reverse) | `default` |
-| `--enable-lsp` | 启用 LSP 语言服务器功能 (默认禁用) | `false` |
+| `--enable-lsp` | 仅兼容旧命令。内置 LSP 已移除，传入此参数时会在 stderr 输出警告并忽略该参数，其他工具仍可用。请从启动命令中移除此参数。 | — |
 | `--docker` | 在指定的 Docker 镜像内运行 AI | `undefined` |
 | `-D, --docker-args` | 传递给 `docker run` 的自定义底层参数 | `[]` |
 | `-t, --transport` | 传输协议 (`stdio`, `http`, 或 `reverse`) | `stdio` |
