@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
@@ -15,7 +15,7 @@ export interface SessionBroker {
     proxy?: string;
 }
 
-// One business owner per private container generation, never a workspace socket.
+// One manager per private container generation, never a workspace socket.
 export function brokerPath(scope: string): string {
     if (!/^[a-f0-9]{64}$/.test(scope)) throw new Error('Invalid MCP owner.');
     const dir = `/dev/shm/staff-${process.getuid!()}`;
@@ -30,7 +30,7 @@ export function brokerPath(scope: string): string {
     return `${dir}/${scope}.sock`;
 }
 
-// A single bounded JSON line per direction. Disconnect cancels that call only.
+// Calls use one bounded JSON line per direction. Disconnect cancels that call only.
 export function writeFrame(socket: Socket, value: unknown): void {
     const line = JSON.stringify(value);
     if (Buffer.byteLength(line) > MESSAGE_LIMIT)
@@ -74,13 +74,14 @@ export function readFrame(socket: Socket): Promise<unknown> {
 
 async function connect(path: string, signal: AbortSignal) {
     signal.throwIfAborted();
-    const socket = createConnection(path);
+    const socket = createConnection({ path, signal });
     socket.on('error', () => socket.destroy());
     try {
         await once(socket, 'connect', { signal });
         return socket;
     } catch (error) {
         socket.destroy();
+        signal.throwIfAborted();
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
             throw new Error(
                 'MCP session manager unavailable. Check the environment before restarting.',
@@ -88,9 +89,7 @@ async function connect(path: string, signal: AbortSignal) {
     }
 }
 
-let starting: Promise<void> | undefined;
 function launch(owner: SessionBroker): Promise<void> {
-    if (starting) return starting;
     // The listener is the singleton lock. Never unlink an occupied or stale socket.
     const child = spawn(
         process.execPath,
@@ -113,27 +112,148 @@ function launch(owner: SessionBroker): Promise<void> {
         );
         child.once('disconnect', fail);
     });
-    starting = ready.finally(() => {
+    return ready.finally(() => {
         clearTimeout(timer);
-        starting = undefined;
         if (child.connected) child.disconnect();
         child.unref();
     });
-    return starting;
 }
 
 export function brokerIdentity(owner: SessionBroker) {
     return createHash('sha256')
         .update(
             JSON.stringify([
+                'session-owner-v1',
                 STAFF_MCP_VERSION,
                 process.cwd(),
                 owner.scope,
                 owner.maxSessions,
                 owner.proxy,
+                process.env.HTTP_PROXY || process.env.http_proxy,
+                process.env.HTTPS_PROXY || process.env.https_proxy,
+                process.env.NO_PROXY || process.env.no_proxy,
             ]),
         )
         .digest('hex');
+}
+
+const INCOMPATIBLE_MANAGER =
+    'Incompatible MCP session manager. Check the staff version and configuration. ' +
+    'Stop existing sessions with the matching version and configuration or restart the container after saving your work.';
+
+interface Lease {
+    id: string;
+    socket: Socket;
+}
+
+// This socket outlives all calls and SDK facades on one business connection.
+// After the attach frame the manager only sends single-byte signals: '+' for
+// acceptance, '!' for invalidation. Several changes can arrive in one read.
+class BrokerOwner {
+    private readonly lifetime = new AbortController();
+    private lease?: Lease;
+    private attaching?: Promise<Lease | undefined>;
+    private starting?: Promise<void>;
+    private changed?: () => void;
+
+    constructor(private readonly config: SessionBroker) {}
+
+    get signal() {
+        return this.lifetime.signal;
+    }
+
+    async attachExisting() {
+        try {
+            await this.attach();
+        } catch (error) {
+            // Keep unrelated staff tools available. Nested requests still
+            // require a successful attach and never fall back on mismatch.
+            const message =
+                error instanceof Error && error.message === INCOMPATIBLE_MANAGER
+                    ? INCOMPATIBLE_MANAGER
+                    : 'MCP session manager unavailable. Check the environment before restarting.';
+            console.error('[staff-mcp]', message);
+        }
+    }
+
+    subscribe(callback: () => void) {
+        this.changed = callback;
+        return () => {
+            if (this.changed === callback) this.changed = undefined;
+        };
+    }
+
+    close() {
+        this.changed = undefined;
+        this.lifetime.abort();
+        this.lease?.socket.destroy();
+    }
+
+    private async open(): Promise<Lease | undefined> {
+        const socket = await connect(
+            brokerPath(this.config.scope),
+            this.signal,
+        );
+        if (!socket) return;
+        const id = randomUUID();
+        try {
+            this.signal.throwIfAborted();
+            socket.setTimeout(5000, () => socket.destroy());
+            writeFrame(socket, {
+                owner: brokerIdentity(this.config),
+                attach: id,
+            });
+            await new Promise<void>((resolve, reject) => {
+                const failed = () => reject(new Error(INCOMPATIBLE_MANAGER));
+                socket.once('close', failed);
+                socket.once('data', (chunk: Buffer) => {
+                    socket.off('close', failed);
+                    if (chunk[0] !== '+'.charCodeAt(0)) return failed();
+                    socket.setTimeout(0);
+                    socket.on('data', () => this.changed?.());
+                    if (chunk.length > 1) this.changed?.();
+                    resolve();
+                });
+            });
+            this.signal.throwIfAborted();
+            this.lease = { socket, id };
+            socket.once('close', () => {
+                if (this.lease?.socket !== socket) return;
+                this.lease = undefined;
+                this.changed?.();
+            });
+            return this.lease;
+        } catch (error) {
+            socket.destroy();
+            throw error;
+        }
+    }
+
+    async attach(start = false): Promise<Lease | undefined> {
+        this.signal.throwIfAborted();
+        if (this.lease && !this.lease.socket.destroyed) return this.lease;
+        const lease = await (this.attaching ??= this.open().finally(() => {
+            this.attaching = undefined;
+        }));
+        if (lease || !start) return lease;
+        this.signal.throwIfAborted();
+        await (this.starting ??= launch(this.config).finally(() => {
+            this.starting = undefined;
+        }));
+        const launched = await this.attach();
+        if (!launched) throw new Error('MCP session manager did not start.');
+        return launched;
+    }
+}
+
+const owners = new WeakMap<SessionBroker, BrokerOwner>();
+export function brokerOwner(config: SessionBroker) {
+    let owner = owners.get(config);
+    if (!owner) {
+        owner = new BrokerOwner(config);
+        owners.set(config, owner);
+    }
+    return owner;
 }
 
 // Reserve a cold start synchronously, before the first socket connection. A stop
@@ -170,27 +290,38 @@ async function dispatch(
     request: SessionRequest,
     signal: AbortSignal,
 ) {
-    const path = brokerPath(owner.scope);
-    let socket = await connect(path, signal);
-    if (!socket) {
-        if (request.type !== 'manage' || request.args.action !== 'start') {
-            // No listener: format an empty list / missing session without spawning.
-            const { runSessionRequest } = await import('./tools.js');
-            return runSessionRequest(request, owner.maxSessions, signal);
-        }
-        await launch(owner);
-        socket = await connect(path, signal);
-        if (!socket) throw new Error('MCP session manager did not start.');
+    const connection = brokerOwner(owner);
+    signal = AbortSignal.any([signal, connection.signal]);
+    signal.throwIfAborted();
+    const lease = await connection.attach(
+        request.type === 'manage' && request.args.action === 'start',
+    );
+    signal.throwIfAborted();
+    if (!lease) {
+        // No listener: format an empty list / missing session without spawning.
+        const { runSessionRequest } = await import('./tools.js');
+        return runSessionRequest(request, owner.maxSessions, signal);
     }
-    const cancel = () => socket.destroy();
-    signal.addEventListener('abort', cancel, { once: true });
+    const socket = await connect(brokerPath(owner.scope), signal);
+    if (!socket)
+        throw new Error('MCP session manager disconnected before dispatch.');
     try {
         signal.throwIfAborted();
+        if (lease.socket.destroyed)
+            throw new Error('MCP session owner disconnected before dispatch.');
         // No retries after dispatch, including if the manager dies before replying.
-        writeFrame(socket, { owner: brokerIdentity(owner), request });
-        return CallToolResultSchema.parse(await readFrame(socket));
+        writeFrame(socket, {
+            owner: brokerIdentity(owner),
+            lease: lease.id,
+            request,
+        });
+        const result = CallToolResultSchema.safeParse(await readFrame(socket));
+        if (!result.success)
+            throw new Error(
+                'Invalid MCP session result. Outcome unknown; do not replay.',
+            );
+        return result.data;
     } finally {
-        signal.removeEventListener('abort', cancel);
         socket.destroy();
     }
 }

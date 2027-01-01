@@ -14,7 +14,7 @@ export class CommandLog {
     private readonly prefix: string;
 
     constructor(taskId: string) {
-        this.prefix = `${taskId.slice(0, 13)}:`;
+        this.prefix = `${taskId.slice(0, 8)}:`;
     }
 
     get length() {

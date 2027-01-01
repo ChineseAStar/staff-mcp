@@ -8,8 +8,15 @@ import { registerFileTools } from './modules/files/tools.js';
 import { CommandOwners } from './modules/commands/index.js';
 import { registerSkills, watchProjectSkills } from './modules/skills/index.js';
 import { registerTeams } from './modules/teams/extension.js';
-import type { SessionBroker } from './modules/mcp-sessions/broker.js';
-import { registerMcpClientTools } from './modules/mcp-sessions/tools.js';
+import {
+    brokerOwner,
+    type SessionBroker,
+} from './modules/mcp-sessions/broker.js';
+import {
+    closeSessions,
+    onSessionsChanged,
+    registerMcpClientTools,
+} from './modules/mcp-sessions/tools.js';
 import { getMcpInstructions } from './modules/system/instructions.js';
 import * as path from 'node:path';
 import { accessSync, constants, statSync } from 'node:fs';
@@ -39,6 +46,8 @@ export interface ServerFactoryContext extends McpRequestContext {
 export interface ServerFactory {
     (context?: ServerFactoryContext): McpServer;
     close?: () => Promise<void>;
+    attachSessionOwner?: () => Promise<void>;
+    onSessionsChanged?: (callback: () => void) => () => void;
     // Optional for minimal/non-file factories used by connection owners.
     validateResourceSubscription?: (uri: string) => Promise<void>;
     subscribeCatalogUpdates?: (notify: ServerNotifier) => () => void;
@@ -183,7 +192,11 @@ export function createServerFactory(
         commands.register(server, security);
 
         const skills = registerSkills(server, workingDir, profile, !modernHttp);
-        registerMcpClientTools(server, { maxSessions: maxMcpSessions, broker });
+        registerMcpClientTools(server, {
+            maxSessions: maxMcpSessions,
+            broker,
+            security,
+        });
 
         const requireExtension =
             features.files || features.terminal
@@ -230,8 +243,23 @@ export function createServerFactory(
         }
         return server;
     };
+    // Child sessions belong to the service, not to a request facade, a
+    // discarded stdio probe, or one reverse connection attempt.
+    const owner = broker && brokerOwner(broker);
+    if (owner) {
+        factory.attachSessionOwner = () => owner.attachExisting();
+        factory.onSessionsChanged = (callback) => owner.subscribe(callback);
+    } else {
+        factory.onSessionsChanged = onSessionsChanged;
+    }
+    const closeChildren = async () => {
+        if (owner) return owner.close();
+        if (!(await closeSessions()))
+            throw new Error('MCP session cleanup failed.');
+    };
     factory.close = async () => {
         const results = await Promise.allSettled([
+            closeChildren(),
             commandOwners.close(),
             terminalStore?.close(),
         ]);

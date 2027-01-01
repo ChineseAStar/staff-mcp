@@ -30,17 +30,11 @@ Capabilities: prompts, tools
 [Server Instructions]
 ${instructions}
 
-Available Tools (3 total):
-
-  [read_file]
-    Read the contents of a file.
-    Args: 2 parameter(s) [required: path]
-  [write_file]
-    Write or overwrite file content.
-    Args: 1 parameter(s) [required: path]
-  [no_description]
-    Args: none
-💡 Tip: Use explore_mcp_session with "toolName" to inspect a specific tool's full schema before calling it.`;
+Tools (3):
+read_file(path: string, startLine?: integer) — Read the contents of a file.
+write_file(path: string) — Write or overwrite file content.
+no_description()
+Use toolName for full input schema.`;
 
 function text(result: CallToolResult): string {
   assert.equal(result.content.length, 1);
@@ -160,55 +154,44 @@ test("T02/T04: details preserve the full description and all input JSON Schema f
   assert.doesNotMatch(text(result), /outputOnlyMarker/);
 });
 
-test("T03/T04/T05: missing tools report every ordered name and complete original description, without schemas", async (t) => {
+test("T03/T04/T05: missing tools report ordered names, not whole descriptions or schemas", async (t) => {
   const h = await createHarness(t);
   const result = await h.explore("read_fil");
   assert.equal(result.isError, true);
-  assert.equal(text(result), `Tool 'read_fil' not found in session 'dev'.
-Available Tools (3 total):
-
-[read_file]
-${readTool.description}
-
-[write_file]
-${writeTool.description}
-
-[no_description]
-N/A
-
-Tip: Use explore_mcp_session with "toolName" to inspect a specific tool's full schema.`);
-  assert.doesNotMatch(text(result), /Arguments Schema|"properties"/);
+  assert.equal(text(result), "Tool 'read_fil' not found in session 'dev'. Available tools: read_file, write_file, no_description");
 });
 
-test("T03/T04: fallback descriptions preserve whitespace, blank lines and carriage returns", async (t) => {
-  const description = "  Start.\n\nSecond.\r\nLast.  ";
-  const h = await createHarness(t, { page: () => ({ tools: [{ ...readTool, description }] }) });
-  assert.ok(text(await h.explore("missing")).includes(`[read_file]\n${description}\n`));
+test("T03/T04: filtered listings show typed one-line signatures and bound verbose descriptions", async (t) => {
+  const description = `  ${"a".repeat(200)}\r\nOnly the search matches this line.  `;
+  const tool: Tool = { name: "lookup", description, inputSchema: {
+    type: "object", properties: { keys: { type: "array", items: { type: "string" } }, options: { type: "object" }, value: { $ref: "#/missing" } }, required: ["keys"],
+  } };
+  const h = await createHarness(t, { page: () => ({ tools: [readTool, tool] }) });
+  const result = await h.invoke("explore_mcp_session", {sessionId: "dev", query: "SEARCH"});
+  assert.equal(text(result), `Session: dev\nTools (1):\nlookup(keys: string[], options?: object, value?: unknown) — ${"a".repeat(159)}…\nUse toolName for full input schema.`);
+  assert.ok(text(await h.explore("lookup")).includes(description));
 });
 
 test("T05: missing and empty descriptions remain discoverable without changing detail formatting", async (t) => {
   const emptyDescriptionTool = { ...noDescriptionTool, name: "empty_description", description: "" };
   const h = await createHarness(t, { page: () => ({ tools: [noDescriptionTool, emptyDescriptionTool] }) });
+  const summary = text(await h.explore());
   for (const name of ["no_description", "empty_description"]) {
+    assert.ok(summary.includes(`${name}()\n`));
     const result = await h.explore(name);
     assert.notEqual(result.isError, true);
     assert.equal(text(result), `Tool: ${name}\nDescription: N/A\n\nArguments Schema (JSON Schema):\n{\n  "type": "object"\n}`);
   }
-  const missing = await h.explore("missing");
-  assert.equal(missing.isError, true);
-  assert.ok(text(missing).includes("[no_description]\nN/A\n"));
-  assert.ok(text(missing).includes("[empty_description]\n\n"));
-  assert.doesNotMatch(text(missing), /\[empty_description\]\nN\/A/);
 });
 
 test("T06: empty lists report zero tools and an explicit absence in the missing-tool error", async (t) => {
   const h = await createHarness(t, { page: () => ({ tools: [] }) });
   const result = await h.explore();
   assert.notEqual(result.isError, true);
-  assert.match(text(result), /Available Tools \(0 total\):/);
+  assert.match(text(result), /Tools \(0\):/);
   const missing = await h.explore("missing");
   assert.equal(missing.isError, true);
-  assert.match(text(missing), /Available Tools \(0 total\):\nNo available tools\./);
+  assert.match(text(missing), /No available tools\./);
 });
 
 test("T08: all pages, including an empty intermediate page, are collected in server order", async (t) => {
@@ -233,17 +216,15 @@ test("T09: a tool on the second page returns its complete details", async (t) =>
   assert.deepEqual(h.cursors, [undefined, "second"]);
 });
 
-test("T03/T08: missing-tool candidates include complete descriptions from subsequent pages", async (t) => {
+test("T03/T08: missing-tool candidates include ordered names from subsequent pages", async (t) => {
   const h = await createHarness(t, { page: (cursor) => cursor === undefined
     ? { tools: [writeTool], nextCursor: "second" }
     : { tools: [readTool, noDescriptionTool] }
   });
   const result = await h.explore("missing");
   assert.equal(result.isError, true);
-  assert.match(text(result), /Available Tools \(3 total\):/);
-  assert.ok(text(result).includes(readTool.description!));
-  assert.ok(text(result).indexOf("[write_file]") < text(result).indexOf("[read_file]"));
-  assert.ok(text(result).indexOf("[read_file]") < text(result).indexOf("[no_description]"));
+  assert.match(text(result), /Available tools: write_file, read_file, no_description$/);
+  assert.ok(!text(result).includes(readTool.description!));
   assert.deepEqual(h.cursors, [undefined, "second"]);
 });
 
@@ -256,7 +237,7 @@ for (const toolName of [undefined, "read_file", "missing"]) {
     const result = await h.explore(toolName);
     assert.equal(result.isError, true);
     assert.match(text(result), /^Failed to explore session: .*second page unavailable/);
-    assert.doesNotMatch(text(result), /Available Tools|Arguments Schema|not found/);
+    assert.doesNotMatch(text(result), /Tools \(|Arguments Schema|not found/);
     assert.deepEqual(h.cursors, [undefined, "second"]);
   });
 }
@@ -270,7 +251,7 @@ for (const cycle of [false, true]) {
     const result = await h.explore();
     assert.equal(result.isError, true);
     assert.match(text(result), /Cannot retrieve a complete tool list: repeated pagination cursor 'a'/);
-    assert.doesNotMatch(text(result), /Available Tools/);
+    assert.doesNotMatch(text(result), /Tools \(/);
     assert.deepEqual(h.cursors, cycle ? [undefined, "a", "b"] : [undefined, "a"]);
   });
 }
@@ -280,7 +261,7 @@ test("T08: an empty string cursor is passed unchanged rather than treated as the
     ? { tools: [writeTool], nextCursor: "" }
     : { tools: [readTool, noDescriptionTool] }
   });
-  assert.match(text(await h.explore()), /Available Tools \(3 total\):/);
+  assert.match(text(await h.explore()), /Tools \(3\):/);
   assert.deepEqual(h.cursors, [undefined, ""]);
 });
 
@@ -301,12 +282,12 @@ test("T14: both discovery and calls direct missing sessions to the actual manage
   const h = await createHarness(t);
   for (const [name, args] of [
     ["explore_mcp_session", { sessionId: "absent" }],
-    ["call_mcp_session_tool", { sessionId: "absent", method: "read_file" }],
+    ["call_mcp_session_tool", { sessionId: "absent", tool: "read_file" }],
   ] as const) {
     const result = await h.invoke(name, args);
     assert.equal(result.isError, true);
     assert.match(text(result), /MCP Session 'absent' not found/);
-    assert.match(text(result), /'manage_mcp_session' with action: "list"/);
+    assert.match(text(result), /action: "list"/);
     assert.doesNotMatch(text(result), /list_mcp_sessions/);
   }
   assert.match(text(await h.invoke("manage_mcp_session", { action: "list" })), /\[dev\] Status: ready/);
@@ -321,11 +302,11 @@ test("T15: an empty toolName has the same compact overview as an omitted toolNam
 test("each discovery refreshes the tools rather than using a persistent cache", async (t) => {
   let current = [readTool];
   const h = await createHarness(t, { page: () => ({ tools: current }) });
-  assert.match(text(await h.explore()), /\[read_file\]/);
+  assert.match(text(await h.explore()), /read_file\(path: string/);
   current = [writeTool];
   const result = await h.explore("read_file");
   assert.equal(result.isError, true);
-  assert.match(text(result), /Available Tools \(1 total\):\n\n\[write_file\]/);
+  assert.match(text(result), /Available tools: write_file$/);
   assert.deepEqual(h.cursors, [undefined, undefined]);
 });
 
@@ -376,9 +357,9 @@ test("T16: calls retain exact JSON arguments, paginated validation, timeout and 
     return callTool.apply(this, args);
   });
   const result = await h.invoke("call_mcp_session_tool", {
-    sessionId: "dev", method: "read_file", params: JSON.stringify({ path: "example.txt", startLine: 2 }),
+    sessionId: "dev", tool: "read_file", arguments: { path: "example.txt", startLine: 2 },
   });
-  assert.equal(result.isError, false);
+  assert.notEqual(result.isError, true);
   assert.equal(text(result), '{"path":"example.txt","startLine":2}');
   assert.deepEqual(h.cursors, [undefined, "second"]);
   const nestedCall = spy.mock.calls.find((call) => call.this === h.nestedClient)!;
@@ -388,31 +369,26 @@ test("T16: calls retain exact JSON arguments, paginated validation, timeout and 
   assert.ok(nestedCall.arguments[1]!.signal instanceof AbortSignal);
 });
 
-test("T16: call parameter errors and failed execution keep their existing schema feedback", async (t) => {
+test("T16: reject non-object arguments and preserve nested errors", async (t) => {
   const h = await createHarness(t, { callResult: { content: [{ type: "text", text: "execution rejected" }], isError: true } });
-  const malformed = await h.invoke("call_mcp_session_tool", { sessionId: "dev", method: "read_file", params: "{" });
+  const malformed = await h.invoke("call_mcp_session_tool", { sessionId: "dev", tool: "read_file", arguments: "{" });
   assert.equal(malformed.isError, true);
-  assert.match(text(malformed), /^Failed to parse params JSON:/);
-  assert.ok(text(malformed).endsWith(JSON.stringify(readTool.inputSchema, null, 2)));
-  const failed = await h.invoke("call_mcp_session_tool", { sessionId: "dev", method: "read_file" });
+  assert.deepEqual(h.cursors, []);
+  const failed = await h.invoke("call_mcp_session_tool", { sessionId: "dev", tool: "read_file" });
   assert.equal(failed.isError, true);
-  assert.equal(failed.content.length, 2);
-  assert.deepEqual(failed.content[0], { type: "text", text: "execution rejected" });
-  assert.deepEqual(failed.content[1], {
-    type: "text",
-    text: `\n\nTool 'read_file' execution failed. Please check the required parameters for this tool. Here is the tool schema:\n${JSON.stringify(readTool.inputSchema, null, 2)}`,
-  });
+  assert.deepEqual(failed.content, [{ type: "text", text: "execution rejected" }]);
 });
 
 test("T16: management and calls work end to end with an actual local stdio subprocess", async (t) => {
   const { client, invoke } = await connectStaff(t, 1);
   const registered = await client.listTools();
   assert.deepEqual(registered.tools.map((tool) => tool.name), ["manage_mcp_session", "explore_mcp_session", "call_mcp_session_tool"]);
+  assert.ok(registered.tools.every(tool => tool._meta?.["cc.qqxing/mcp-sessions"] === 1));
   const discoverySchema = registered.tools.find((tool) => tool.name === "explore_mcp_session")!.inputSchema;
   assert.deepEqual(discoverySchema.required, ["sessionId"]);
   assert.equal((discoverySchema.properties!.sessionId as { type: string }).type, "string");
   assert.equal((discoverySchema.properties!.toolName as { type: string }).type, "string");
-  assert.deepEqual(Object.keys(discoverySchema.properties!), ["sessionId", "toolName"]);
+  assert.deepEqual(Object.keys(discoverySchema.properties!), ["sessionId", "toolName", "query"]);
   assert.equal(text(await invoke("manage_mcp_session", { action: "list" })), "No active MCP sessions. (Active sessions: 0/1)");
   const source = `
     import { Server } from "@modelcontextprotocol/server";
@@ -426,16 +402,17 @@ test("T16: management and calls work end to end with an actual local stdio subpr
     action: "start", sessionId: "dev", command: process.execPath,
     args: ["--input-type=module", "--eval", source], env: { STAFF_MCP_TEST_ENV: "preserved" },
   });
-  assert.equal(text(start), "Successfully started and connected to MCP session 'dev' via stdio. (Active sessions: 1/1)\nUse 'explore_mcp_session' to discover available tools.");
+  assert.equal(text(start), "Successfully started and connected to MCP session 'dev' via stdio. (Active sessions: 1/1)");
   assert.match(text(await invoke("manage_mcp_session", { action: "list" })), /^Active MCP Sessions \(1\/1\):\n- \[dev\] Status: ready/);
+  assert.deepEqual(start.structuredContent, { limit: 1, sessions: [{ sessionId: "dev", state: "ready" }] });
   const duplicate = await invoke("manage_mcp_session", { action: "start", sessionId: "dev", command: process.execPath, args: [] });
   assert.equal(duplicate.isError, true);
   assert.match(text(duplicate), /already exists with status 'ready'/);
   const limited = await invoke("manage_mcp_session", { action: "start", sessionId: "other", command: process.execPath, args: [] });
   assert.equal(limited.isError, true);
   assert.match(text(limited), /Maximum active MCP session limit \(1\) reached/);
-  const result = await invoke("call_mcp_session_tool", { sessionId: "dev", method: "read_file", params: '{"path":"test.txt"}' });
-  assert.equal(result.isError, false);
+  const result = await invoke("call_mcp_session_tool", { sessionId: "dev", tool: "read_file", arguments: { path: "test.txt" } });
+  assert.notEqual(result.isError, true);
   assert.equal(text(result), '{"args":{"path":"test.txt"},"env":"preserved"}');
   assert.notEqual((await invoke("explore_mcp_session", { sessionId: "dev", toolName: "read_file" })).isError, true);
   assert.equal(text(await invoke("manage_mcp_session", { action: "stop", sessionId: "dev" })), "Session 'dev' successfully stopped. (Active sessions: 0/1)");
@@ -450,9 +427,9 @@ test("tools on later pages can be called after discovery", async (t) => {
   const discovered = await h.explore("write_file");
   assert.notEqual(discovered.isError, true);
   const result = await h.invoke("call_mcp_session_tool", {
-    sessionId: "dev", method: "write_file", params: JSON.stringify({ path: "demo.txt" }),
+    sessionId: "dev", tool: "write_file", arguments: { path: "demo.txt" },
   });
-  assert.equal(result.isError, false);
+  assert.notEqual(result.isError, true);
   assert.equal(text(result), '{"path":"demo.txt"}');
   assert.deepEqual(h.cursors, [undefined, "next", undefined, "next"]);
 });
@@ -468,7 +445,7 @@ test("a completed paginated discovery retains SDK output validation for earlier 
       structuredContent: { ok: "not a boolean" },
     } });
   assert.notEqual((await h.explore()).isError, true);
-  const result = await h.invoke("call_mcp_session_tool", { sessionId: "dev", method: "read_file" });
+  const result = await h.invoke("call_mcp_session_tool", { sessionId: "dev", tool: "read_file" });
   assert.equal(result.isError, true);
   assert.match(text(result), /Structured content does not match the tool's output schema/);
 });

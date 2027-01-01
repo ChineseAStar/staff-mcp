@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { CommandLog } from './log.js';
 import {
     FINISHED_KEEP,
@@ -21,7 +21,7 @@ export type ReadOptions = {
 };
 
 export class Command {
-    readonly taskId = randomUUID();
+    readonly taskId = randomBytes(12).toString('base64url');
     readonly createdAt = Date.now();
     updatedAt = this.createdAt;
     private readonly log = new CommandLog(this.taskId);
@@ -220,6 +220,7 @@ export class CommandManager {
             throw new Error(`Limit of ${MAX_RUNNING} running commands reached. Check list_commands or wait for a command to finish.`);
         }
         const task = new Command(command, cwd, maxChars);
+        if (this.commands.has(task.taskId)) throw new Error('Command ID already in use.');
         this.commands.set(task.taskId, task);
         running++;
         task.start(() => {

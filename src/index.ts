@@ -174,7 +174,7 @@ program
     )
     .option(
         '-r, --profile <name>',
-        'The active profile for skills and instructions (e.g., android-reverse, default)',
+        'The active profile for skills and instructions',
         'default',
     )
     .option(
@@ -484,7 +484,11 @@ program
             path.resolve(d),
         );
         const profile = options.profile;
-        const maxMcpSessions = parseInt(options.maxMcpSessions, 10) || 5;
+        const maxMcpSessions = Number(options.maxMcpSessions);
+        if (!Number.isSafeInteger(maxMcpSessions) || maxMcpSessions < 1) {
+            command.error('--max-mcp-sessions must be a positive integer.');
+            return;
+        }
         // This marker belongs only to the environment's business stdio entry.
         // Never pass it on to commands or nested staff instances.
         const scope = process.env.STAFF_MCP_SESSION_SCOPE;

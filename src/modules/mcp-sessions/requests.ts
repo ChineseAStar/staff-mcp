@@ -1,77 +1,49 @@
 import { z } from 'zod';
-export const manage = z
-    .object({
-        action: z
-            .enum(['start', 'stop', 'list'])
-            .describe('The action to perform on MCP sessions.'),
-        sessionId: z
-            .string()
-            .optional()
-            .describe(
-                "A unique identifier for this session. Required for 'start' and 'stop'.",
-            ),
-        command: z
-            .string()
-            .optional()
-            .describe(
-                "Required for 'start'. The executable command to run the server.",
-            ),
-        args: z
-            .array(z.string())
-            .optional()
-            .describe(
-                "Required for 'start'. Arguments to pass to the command.",
-            ),
-        env: z
-            .record(z.string(), z.string())
-            .optional()
-            .describe(
-                "Optional for 'start'. Additional environment variables to pass to the command. They will be merged with the system environment.",
-            ),
-        transportType: z
-            .enum(['stdio', 'http'])
-            .optional()
-            .describe(
-                "Optional for 'start'. Transport type. Default is 'stdio'. Use 'http' for HTTP/SSE based MCP servers.",
-            ),
-        port: z
-            .number()
-            .optional()
-            .describe(
-                "Required for 'start' if transportType is 'http'. The port number the server is listening on.",
-            ),
-    })
-    .strict();
-export const explore = z
-    .object({
-        sessionId: z.string().describe('The session ID to explore'),
-        toolName: z
-            .string()
-            .optional()
-            .describe(
-                'Optional. The specific tool name to get detailed argument schema for',
-            ),
-    })
-    .strict();
-export const call = z
-    .object({
-        sessionId: z.string().describe('The session ID'),
-        method: z
-            .string()
-            .describe("The tool name to call (e.g., 'search_code')"),
-        params: z
-            .string()
-            .optional()
-            .describe(
-                'A JSON-encoded string containing the arguments for the tool (e.g., \'{"query": "secret"}\')',
-            ),
-    })
-    .strict();
+
+export const MAX_CALL_TIMEOUT_MS = 3_600_000;
+const sessionId = z.string().regex(/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/);
+
+export const manage = z.strictObject({
+    action: z.enum(['start', 'stop', 'list']),
+    sessionId: sessionId
+        .optional()
+        .describe('Choose an unused local ID for start. Required for start and stop.'),
+    command: z.string().min(1).optional().describe('Required for start. Executable of a stdio MCP server.'),
+    args: z.array(z.string()).optional().describe('Arguments for the executable. Defaults to [].'),
+    env: z.record(z.string(), z.string()).optional().describe('Environment overrides for start.'),
+    cwd: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Start only. Workspace-relative or absolute. Omit to inherit process cwd.'),
+});
+
+export const explore = z.strictObject({
+    sessionId,
+    toolName: z
+        .string()
+        .optional()
+        .describe('Exact tool name for its full input schema. Takes precedence over query.'),
+    query: z.string().optional().describe('Case-insensitive substring of a tool name or description.'),
+});
+
+export const call = z.strictObject({
+    sessionId,
+    tool: z.string().min(1).describe('Exact name of the nested tool.'),
+    arguments: z.record(z.string(), z.unknown()).optional().describe('JSON object, not an encoded string.'),
+    timeoutMs: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_CALL_TIMEOUT_MS)
+        .optional()
+        .describe('Timeout in ms for discovery and execution together. Default execution timeout: 1h.'),
+});
 
 export const sessionRequest = { manage, explore, call };
 export const requestSchema = z.discriminatedUnion('type', [
-    z.object({ type: z.literal('manage'), args: manage }),
-    z.object({ type: z.literal('explore'), args: explore }),
-    z.object({ type: z.literal('call'), args: call }),
+    z.strictObject({ type: z.literal('manage'), args: manage }),
+    z.strictObject({ type: z.literal('explore'), args: explore }),
+    z.strictObject({ type: z.literal('call'), args: call }),
 ]);
 export type SessionRequest = z.infer<typeof requestSchema>;

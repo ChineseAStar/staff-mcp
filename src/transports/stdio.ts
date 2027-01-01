@@ -17,6 +17,8 @@ export function redirectStdioLogsToStderr(): void {
 }
 
 export async function startStdioServer(serverFactory: ServerFactory) {
+    // Rejoin a retained manager even if the host never invokes a nested tool.
+    await serverFactory.attachSessionOwner?.();
     const transport = new FifoTransport(
         new StdioServerTransport(process.stdin, process.stdout, {
             maxBufferSize: STDIO_BUFFER_SIZE,
@@ -25,6 +27,37 @@ export async function startStdioServer(serverFactory: ServerFactory) {
     const connection = serveConnection(
         (context) => {
             const server = serverFactory(context);
+            // Only the live stdio facade forwards invalidations. They contain
+            // no session data and do not change the staff tool catalog.
+            let ready = context.era === 'modern';
+            const initialized = server.server.oninitialized;
+            server.server.oninitialized = () => {
+                initialized?.();
+                ready = true;
+            };
+            // Bound invalidations when a slow reader stalls the shared FIFO.
+            let sending = false;
+            let dirty = false;
+            const invalidate = () => {
+                if (!ready) return;
+                if (sending) {
+                    dirty = true;
+                    return;
+                }
+                sending = true;
+                dirty = false;
+                void server.server
+                    .notification({
+                        method: 'notifications/cc.qqxing/mcp-sessions/changed',
+                        params: {},
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        sending = false;
+                        if (dirty) invalidate();
+                    });
+            };
+            const unsubscribe = serverFactory.onSessionsChanged?.(invalidate);
             let session: StdioDataSession | undefined;
             server.server.setNotificationHandler(
                 DATA_FRAME_METHOD,
@@ -34,6 +67,8 @@ export async function startStdioServer(serverFactory: ServerFactory) {
                 },
             );
             registerServerCleanup(server, () => {
+                ready = false;
+                unsubscribe?.();
                 server.server.removeNotificationHandler(DATA_FRAME_METHOD);
                 session?.close();
                 session = undefined;
