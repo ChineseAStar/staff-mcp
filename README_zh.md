@@ -8,9 +8,11 @@
 
 ---
 
+**2.5.1：** 子 MCP 管理改为仅 stdio，查询和调用参数有变化，移除 `write_file`。升级后刷新工具列表，重新打开文件应用。Skill 不再映射为 Prompt，在配套 Chat AI 用 `$` 选择。已有 Docker 环境需手动重建才会使用新版，先备份并结束在途操作。详见 [CHANGELOG](CHANGELOG.md)。
+
 **2.5.0：** 配套 chat-ai 的 Docker 环境中，业务 stdio 入口使用容器内独立的子 MCP 会话管理进程，三个管理工具的参数不变。已建立的子会话可跨 Web 重连保留，不能跨容器重启恢复。请显式停止不用的会话，全部停止后管理进程自动退出。中断的调用不重放，后台命令与 PTY 不由此进程托管。主机、reverse、HTTP、未启用该能力的 Docker 仍沿用进程内管理。同一容器内同一系统用户属于同一信任域。内置 LSP 已移除，旧命令请去掉 `--enable-lsp`。
 
-## SDK／协议兼容范围 — 2.4.2
+## SDK／协议兼容范围 — 2.5.1
 
 本版使用 MCP SDK 2：`client`、`server`、`core` 固定 2.6.0，`node` 固定 2.1.2。本次发布目标为 Linux x64；npm 发布不等于 chat-ai 正式运行包 pin 更新、宿主部署或运行端点升级，这些须分别完成。本文不宣称全平台、公司网络或完整端到端验收。
 
@@ -19,7 +21,7 @@
 - 现代资源订阅保留 canonical URI、root／private／symlink 准入及目录后代失效通知。薄 transport 适配只观察已确认 URI 兴趣，SDK 仍负责过滤、ACK、订阅 ID 与取消。HTTP 兴趣随响应流释放，端点只有一份事件源，避免并发请求重复通知。
 - 内嵌 MCP 客户端在原进程上协商新旧协议，不为短生命周期探测再次启动未知命令。对端因发现请求退出时，本次启动失败，不自动重启。
 - 扩展发现优先使用已声明的 `capabilities.extensions`，仅该容器缺省时回退 `experimental`。空或无效的新授权不继承旧授权；现代请求逐次携带能力，不借用其他请求的上下文。
-- 完整分页保护、公开 SDK API 的逐次输出校验、文件 commit/status、取消、原文件／PTY 租约与不重放规则保留；DATA2 另有独立业务绑定租约。Skills 标准发布使用官方 SDK 的 Beta 扩展，旧 `skill`、`read_skill_file` 和 prompts 继续兼容。配套宿主在首次模型请求前提供已授权技能的名称、描述和来源，再通过两个只读平台工具按需加载。
+- 完整分页保护、公开 SDK API 的逐次输出校验、文件 commit/status、取消、原文件／PTY 租约与不重放规则保留；DATA2 另有独立业务绑定租约。Skills 标准发布使用官方 SDK 的 Beta 扩展，保留 `skill`、`read_skill_file` 两个工具供旧客户端调用。配套宿主在首次模型请求前提供已授权技能的名称、描述和来源，再通过两个只读平台工具按需加载。
 
 ## 兼容性与配套升级
 
@@ -68,7 +70,7 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 本版不要求持久化数据迁移。
 
 1. 结束在途操作，备份正常配置；无需转换数据。
-2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.4.2，并协调 reverse 连接的停机窗口。
+2. 先升级配套 chat-ai 宿主并显式更新其内置 staff 依赖，再将 staff-mcp 端点升级到 2.5.1，并协调 reverse 连接的停机窗口。
 3. 重新连接 MCP、重新打开 App，仅显式启用需要的扩展。
 
 发布摘要见 [CHANGELOG](CHANGELOG.md)。
@@ -79,10 +81,10 @@ Docker 模板/用户脚本编排、受管 staff 短命令与聊天深色渲染�
 
 当前源码支持 Linux PTY 与 Windows 原生 ConPTY，仍须通过原生加载和可执行 shell 检查。Windows **build >= 18309** 是必要而非充分条件。Windows Docker Desktop 经验证的本地 Linux 容器 daemon 可启用 files/terminal，不再仅按 launcher OS 判断。**Windows arm64 与 macOS 未实机验证，不承诺 musl/Alpine terminal 支持。** 路径转换或附带 N-API 预编译产物不等于平台支持承诺。
 
-2.3.0 在 npm 可用后，使用明确版本运行 staff-mcp：
+2.5.1 在 npm 可用后，使用明确版本运行 staff-mcp：
 
 ```bash
-npx --yes staff-mcp@2.3.0 --working-dir /path/to/your/project
+npx --yes staff-mcp@2.5.1 --working-dir /path/to/your/project
 ```
 
 从源码 checkout 使用时，先安装依赖并构建，再使用以下示例中的绝对入口：
@@ -106,9 +108,6 @@ node /path/to/staff-mcp/dist/src/index.js --working-dir /path/to/your/project
 ```bash
 # 仅普通 MCP，不启用 terminal：在 Alpine Node 容器内调试代码
 node /path/to/staff-mcp/dist/src/index.js --docker node:22-alpine
-
-# 在自带逆向工程工具链的镜像里执行安全分析
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest --profile android-reverse
 ```
 
 `--docker` 默认在镜像名前添加 `--ulimit core=0:0`，将 core 文件大小软/硬限制设为 0。若 `-D` / `--docker-args` 已显式设置 core 限制，例如 `-D "--ulimit core=1024:1024"` 或 `-D "--ulimit=core=1024:1024"`，则原样传递，不追加默认值。其他限制（如 `nofile`）不影响 core 默认值；用户传入的非法限制仍交由 Docker 报错，Host 模式不变。该默认值仅作用于新建容器，不修改已有容器或宿主设置。
@@ -222,13 +221,12 @@ files 启用时直接复用标准工具目录授权：`main` 是 `--working-dir`
 
 ### 工作区文件工具
 
-ChatAI 通过工具定义上的 `_meta["cc.qqxing/workspace"] = 1` 发现以下三个工具。标记不授予权限，工具沿用原名以继承已有授权。升级后请刷新工具目录：目录改由 `read_file` 读取，不再提供独立的工作区搜索和删除工具。资源、Files App 和 files v1 不受影响。
+ChatAI 通过工具定义上的 `_meta["cc.qqxing/workspace"] = 1` 发现以下两个工具。标记不授予权限，工具沿用原名以继承已有授权。升级后请刷新工具目录：创建、覆盖、搜索和删除文件请使用已授权的命令工具。资源、Files App 和 files v1 不受影响。
 
 - `read_file(path, maxChars?, startLine?, startColumn?, endLine?, limit?, offset?)` 必填 `path`，读取工作区根目录传 `"."`。
   - **目录**：`limit` 默认且最多 1,000 项，`offset` 从 0 开始。每页末行都有 `[Page]`；`hasMore:true` 时用原路径和返回的 `offset` 续读，空页和末页返回 `hasMore:false`。
   - **文本**：`maxChars` 限制正文长度。行号与 UTF-16 列号从 1 开始，包含 `endLine` 指定的行。仅未读完时末行附 `[Page]`，用原路径和其中的参数续读。文本和目录每页含页尾最多 50,000 个 UTF-16 码元。
   - **图片**：PNG、JPEG、GIF 和 WebP 直接返回图片，不分页。
-- `write_file(path, content)` 创建或覆盖文件。
 - `edit_file_by_replace(path, oldText, newText)` 替换指定文本块。
 
 ### 工作区团队（MCP 自定义 RPC）
@@ -305,7 +303,7 @@ files、terminal 和当前连接的数据通道分别判断可用性。缺少终
 **目录 ZIP 下载排查：** 如果 App 仍在下载 prepare 内打包，或提示不识别归档方法，请确认端点正在运行 2.2.2，再重连 MCP 并重开 Files 以加载匹配的资源。打包期间浏览器尚未开始下载；请检查 staff 暂存空间并保持 App 连接。任务过期或失败时，先处理提示的原因，再显式发起新下载；交给浏览器后请查看浏览器下载记录。
 
 ### 2. 技能与工种生态系统 (`--profile`)
-`staff-mcp` 充当了"AI 工位配置器"的角色。它采用 **5 级级联寻址架构 (Cascade Resolution)** 动态加载角色专属的技能包 (SOP 与提示词)，统一使用 `.staff` 目录规范：
+`staff-mcp` 充当了"AI 工位配置器"的角色。它采用 **5 级级联寻址架构 (Cascade Resolution)** 动态加载角色专属的技能包（指令与工作流程），统一使用 `.staff` 目录规范：
 
 | 优先级 | 层级 | 路径 | 热更新 |
 |:---:|:---|:---|:---:|
@@ -317,12 +315,12 @@ files、terminal 和当前连接的数据通道分别判断可用性。缺少终
 
 **Profile 是加性参数**——第 1 级和第 4 级不受 profile 影响，永远被加载；第 2、3、5 级根据 profile 值追加对应目录。多层级出现同名 skill 时，高优先级覆盖低优先级（取并集+同名覆盖，而非整层替换）。
 
-只有项目级 `.staff/skills/` 目录被实时监听。目录在启动时如不存在则自动创建，运行中被删除后自动重建并恢复监听。其他层级不自动发变更通知；显式技能调用及标准发现会重新读取当前选择，重启可刷新其旧工具／prompt 描述。
+只有项目级 `.staff/skills/` 目录被实时监听。目录在启动时如不存在则自动创建，运行中被删除后自动重建并恢复监听。其他层级不自动发变更通知；显式技能调用及标准发现会重新读取当前选择，重启可刷新 `skill` 工具描述中的对应条目。
 
 在不同角色中自由切换：
 ```bash
 node /path/to/staff-mcp/dist/src/index.js --profile default
-node /path/to/staff-mcp/dist/src/index.js --profile android-reverse
+node /path/to/staff-mcp/dist/src/index.js --profile my-project
 ```
 
 
@@ -330,7 +328,7 @@ node /path/to/staff-mcp/dist/src/index.js --profile android-reverse
 
 官方 `io.modelcontextprotocol/skills` 扩展提供 `skills/list`、`skills/get`，由 SDK 按原始文件字节计算 manifest 的大小及 SHA-256。新增 `skill://staff/{+path}` 技能资源模板；原文件根模板不变，`resources/list` 仍返回空列表并拒绝任何已提供的 cursor。技能目录不扩大普通文件工具或 File App 的公开根。
 
-原 SkillManager 仍决定技能选择及 profile 优先级。标准不合格条目不发布，不换成低优先级同名技能，也不改旧技能名称。每个技能的扫描最多 512 个文件、16 MiB；拒绝路径越界、符号链接逃逸及特殊文件。嵌套技能文件仍是父技能的普通附属内容，读取其 Markdown 不自动激活 frontmatter。读取不执行脚本、不安装依赖、不授予工具权限。配套 chat 宿主使用当前资源权限、官方 `SkillsClient` 静态 manifest 校验与来源标记；旧宿主继续使用原工具／prompts。这些功能纳入 2.2.0；npm 发布不代表宿主或远端实例已自动升级。
+原 SkillManager 仍决定技能选择及 profile 优先级。标准不合格条目不发布，不换成低优先级同名技能，也不改旧技能名称。每个技能的扫描最多 512 个文件、16 MiB；拒绝路径越界、符号链接逃逸及特殊文件。嵌套技能文件仍是父技能的普通附属内容，读取其 Markdown 不自动激活 frontmatter。读取不执行脚本、不安装依赖、不授予工具权限。配套 chat 宿主使用当前资源权限、官方 `SkillsClient` 静态 manifest 校验与来源标记。这些功能纳入 2.2.0；npm 发布不代表宿主或远端实例已自动升级。
 
 旧 `skill` 和 `read_skill_file` 的工具定义显式携带 `_meta["chat-ai/skill-compatibility"] = true`。支持标准 Skills 的配套宿主将新会话模型菜单和人工调用统一到平台技能入口，服务端仍兼容旧客户端的原工具调用。该标记只是宿主集成提示，不是 MCP 标准权限，也不改变原工具执行合同。
 
@@ -352,7 +350,13 @@ modern HTTP 无 MCP session ID，每请求创建独立 server facade。Files／P
 
 ### 受管子 MCP 会话
 
-`manage_mcp_session` 在异步启动前占用会话 ID 和名额。启动中的会话可以停止，迟到的连接完成不能将其恢复为 ready。停止时即使 SDK close 失败，仍尝试清理自有 HTTP 进程组；清理未完成会明确报错并保留会话供重试，不伪报成功。连接或进程退出后不再保留 ready 状态。这些会话提供标准嵌套工具，不是 Apps/data 透明代理，也不是每个 chat 独立的 OS 沙箱。
+`manage_mcp_session` 仅托管 **stdio** 子进程：`action: "start"` 指定 `sessionId`、`command`，可选 `args`、`env`、`cwd`。名称为 1–64 个英文字母、数字、`_`、`-` 或非开头的点号。启动即预占，清理成功后可复用。`list`、`start`、`stop` 在 `structuredContent` 返回共享会话和容量。`explore_mcp_session` 每行显示一个工具签名（`?` 表示可选参数），可传 `query` 搜索或指定 `toolName` 查看完整输入 Schema。`call_mcp_session_tool` 使用 `sessionId`、`tool`、可选对象 `arguments` 和可选 `timeoutMs`（1–3600000 毫秒，包含发现与调用）。超时不能确认工具是否执行，不重放结果未知的操作。不再托管 HTTP 子进程和端口，不影响外层 HTTP 服务。
+
+显式 `cwd` 沿用命令工具的目录权限，按工作区解析相对路径；省略时继承进程目录。启动失败时可返回退出信息及标准错误末尾内容。
+
+子会话按 staff 环境共享，不按对话隔离。在配套 chat-ai 标记的 Docker 环境中，即使所有业务 stdio 连接断开，已建立的子会话也不会超时回收。会话持续占用名额，直到显式停止、子进程退出或容器停止。最后一个名额释放约 1 秒后，管理进程即使仍有订阅连接也会退出。容器重启不恢复会话。主机等进程内管理模式在服务退出时主动清理子会话。
+
+重连要求 staff 版本和配置一致。升级不会替换正在运行的管理进程。变更版本或配置前，请先用匹配的版本和配置停止已有会话，或保存工作后重启容器。
 
 ### 3. 聪明的“技能管家” (`skill-manager`)
 系统内置了基础设施技能，AI 助手生来就知道如何管理自己！你可以直接对它说：
@@ -388,7 +392,7 @@ stdio、reverse 和 legacy HTTP 按连接隔离，连接关闭时清理进程组
 | :--- | :--- | :--- |
 | `-w, --working-dir` | staff 工作区与默认文件 root / 终端 cwd；不是 OS 沙盒 | `process.cwd()` |
 | `-d, --allowed-dir` | 工具及已启用文件 App 共用的额外授权目录 | `[]` |
-| `-r, --profile` | 当前激活的技能档案/工种 (如 android-reverse) | `default` |
+| `-r, --profile` | 当前激活的技能档案/工种 | `default` |
 | `--enable-lsp` | 仅兼容旧命令。内置 LSP 已移除，传入此参数时会在 stderr 输出警告并忽略该参数，其他工具仍可用。请从启动命令中移除此参数。 | — |
 | `--docker` | 在指定的 Docker 镜像内运行 AI | `undefined` |
 | `-D, --docker-args` | 传递给 `docker run` 的自定义底层参数 | `[]` |
@@ -409,23 +413,6 @@ staff-mcp 的 Undici HTTP 客户端读取 `HTTP_PROXY` / `HTTPS_PROXY`（含小�
 Reverse 控制与 DATA 沿用同一套 Undici 代理和 TLS 策略，WebSocket 单独管理连接生命周期。未显式传 `--proxy` 时通过 `selectProxyForOrigin` 按 HTTP(S) 目标选择环境代理并检查 `NO_PROXY`；HTTPS 优先 `HTTPS_PROXY`，缺失时回退 `HTTP_PROXY`，支持小写形式。显式代理覆盖该选择。代理与目标证书校验保持开启，不跟随重定向；仍须配置代理认证、CA 信任、DNS 与目标可达性。公司 WAN 的 WebSocket、SSE、流式上传/下载和取消须在实际网络验证，本机结果不能替代。
 
 Docker 内对支持的 HTTP 客户端与 reverse 连接应用上述代理设置，可由容器环境或 `--proxy` 提供。TLS 拦截可用 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 增加信任，不关闭证书校验；证书文件须在容器内可见，native ABI/libc 兼容仍是部署要求。
-
-### 硬件透传案例 (Android 移动端逆向)
-如果你希望 AI 在容器内运行时，仍能连接并控制物理机上的 Android 手机，可单独配置网络 ADB。以下示例不证明 Docker Desktop 挂载/原生依赖或设备访问可用，ADB 暴露范围须限制为受信任对端：
-
-```bash
-# 1. 首先在物理机上启动 ADB Server，允许所有网卡连接：
-# adb kill-server && adb -a nodaemon server start
-
-# 2. 启动 staff-mcp 并注入 ADB_SERVER_SOCKET 环境变量
-# Mac/Win 环境下，须另验主机名与本地 Docker 拓扑可达：
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest -D "-e ADB_SERVER_SOCKET=tcp:host.docker.internal:5037"
-
-# 原生 Linux 环境下使用实际可达的 bridge 地址（以下仅示例）：
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest -D "-e ADB_SERVER_SOCKET=tcp:172.17.0.1:5037"
-
-# 网络设置仍须满足 Docker 权限、挂载及原生依赖前提。
-```
 
 ---
 

@@ -8,7 +8,7 @@ It provides secure file management, shell execution, a 5-tier Skill & Profile ec
 
 ---
 
-## SDK and protocol compatibility — 2.4.2
+## SDK and protocol compatibility — 2.5.1
 
 This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2). The release target is Linux x64. Publishing the npm package does not update the chat-ai runtime pin, deploy a host or upgrade running endpoints; those are separate steps. This documentation does not claim all-platform, company-network or full end-to-end acceptance.
 
@@ -17,9 +17,11 @@ This release uses MCP SDK 2 (`client`, `server`, `core` 2.6.0 and `node` 2.1.2).
 - Modern resource subscriptions retain canonical URI/root/private/symlink admission and directory-descendant invalidation. A thin public transport adapter observes acknowledged URI interests; the SDK still owns filtering, acknowledgements, subscription IDs and cancellation. HTTP interests live only as long as their response streams, with one endpoint event source to avoid duplicate notifications.
 - Nested MCP clients negotiate with new and old servers in the original process. An unknown startup command is not launched again for a disposable protocol probe; a peer that exits on discovery fails startup rather than being respawned automatically.
 - Extension discovery uses `capabilities.extensions` when present and only falls back to `experimental` when the new container is absent. An empty or invalid new grant does not inherit an old grant. Modern requests carry their own capabilities; they cannot borrow another request's capability context.
-- Tools keep complete, guarded pagination and per-call output validation through public SDK APIs. File commit/status, cancellation, existing file/PTY leases and no-replay rules are unchanged; DATA2 adds its separate business-binding lease. Standard Skills publication uses the official SDK Skills extension (Beta); legacy `skill`, `read_skill_file` and prompts remain available. The compatible host advertises authorized skill names, descriptions and sources before the first model request and loads content through two read-only built-ins.
+- Tools keep complete, guarded pagination and per-call output validation through public SDK APIs. File commit/status, cancellation, existing file/PTY leases and no-replay rules are unchanged; DATA2 adds its separate business-binding lease. Standard Skills publication uses the official SDK Skills extension (Beta); the `skill` and `read_skill_file` tools remain available to older clients. The compatible host advertises authorized skill names, descriptions and sources before the first model request and loads content through two read-only built-ins.
 
 ## Compatibility and coordinated upgrades
+
+**Version 2.5.1:** Nested MCP sessions are stdio-only, with new discovery and call arguments. `write_file` is removed. Refresh tool discovery and reopen Files after upgrading. Skills are no longer mirrored as Prompts; select them with `$` on compatible Chat AI hosts. Back up and drain existing Docker environments before manually rebuilding to use the new runtime. See [CHANGELOG](CHANGELOG.md).
 
 **Version 2.5.0:** On compatible chat-ai Docker environments, the business stdio entry uses a container-local session manager. The three nested MCP tools keep their existing arguments. Established child sessions survive Web reconnection, not a container restart. Stop unused sessions explicitly; the manager exits when empty. An interrupted call is not replayed. Shell commands and PTYs do not use this manager. Host, reverse, HTTP and unmarked Docker launches keep process-local behavior. The container and its OS user form one trust domain. Built-in LSP was removed; remove `--enable-lsp` from old commands.
 
@@ -68,7 +70,7 @@ Standard stdio/Streamable HTTP tools, resources and prompts remain supported. Ex
 This release requires no persistent-data migration.
 
 1. Finish in-flight operations and back up your normal configuration; no data conversion is needed.
-2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.4.2, coordinating downtime for reverse connections.
+2. Upgrade the matching chat-ai host first, explicitly update its bundled staff dependency, then upgrade staff-mcp endpoints to 2.5.1, coordinating downtime for reverse connections.
 3. Reconnect MCP, reopen Apps and explicitly enable only the extensions you want.
 
 See [CHANGELOG](CHANGELOG.md) for the release summary.
@@ -79,10 +81,10 @@ Requires **Node.js 22.22.2 or newer**, including inside Docker images.
 
 Current source supports Linux PTY and Windows native ConPTY, subject to native loading and executable-shell checks. Windows build **18309 or newer** is necessary, not sufficient. Windows Docker Desktop with a verified local Linux-container daemon can enable files/terminal; the launcher OS alone does not decide availability. **Windows arm64 and macOS have not been validated on real hardware; musl/Alpine terminal support is not promised.** Path translation or a shipped N-API prebuild is not a platform-support guarantee.
 
-Once 2.3.0 is available on npm, run staff-mcp with an explicit package version:
+Once 2.5.1 is available on npm, run staff-mcp with an explicit package version:
 
 ```bash
-npx --yes staff-mcp@2.3.0 --working-dir /path/to/your/project
+npx --yes staff-mcp@2.5.1 --working-dir /path/to/your/project
 ```
 
 For a source checkout, install dependencies and build before using the absolute entrypoint in the examples:
@@ -106,9 +108,6 @@ Run staff-mcp inside a compatible Docker image while keeping standard MCP contro
 ```bash
 # Standard MCP only, no terminal: debug inside an Alpine container
 node /path/to/staff-mcp/dist/src/index.js --docker node:22-alpine
-
-# Perform security analysis inside a custom reverse-engineering image
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest --profile android-reverse
 ```
 
 `--docker` adds `--ulimit core=0:0` before the image name by default to set core-file soft/hard limits to zero. An explicit core limit in `-D` / `--docker-args`, such as `-D "--ulimit core=1024:1024"` or `-D "--ulimit=core=1024:1024"`, is passed through without adding the default. Other limits (for example `nofile`) do not suppress the core default. Invalid user-supplied limits are left for Docker to reject; host mode is unchanged. This applies to newly created containers, not existing containers or host settings.
@@ -228,13 +227,12 @@ With files enabled, roots reuse the standard tool authorization: `main` is `--wo
 
 ### Workspace file tools
 
-ChatAI discovers these three tools by `_meta["cc.qqxing/workspace"] = 1` on their definitions. The marker grants no permissions. The names stay the same for existing grants. Rediscover tools after upgrading: directory reads now use `read_file`, and separate workspace search and deletion tools are no longer offered. Resources, the Files App and files v1 are independent.
+ChatAI discovers these two tools by `_meta["cc.qqxing/workspace"] = 1` on their definitions. The marker grants no permissions. The names stay the same for existing grants. Rediscover tools after upgrading: use an authorized shell to create or overwrite files, search or delete. Resources, the Files App and files v1 are independent.
 
 - `read_file(path, maxChars?, startLine?, startColumn?, endLine?, limit?, offset?)` requires `path`. Use `"."` for the workspace root.
   - **Directory:** `limit` defaults to 1,000 entries (maximum 1,000); `offset` starts at 0. Each page ends with `[Page]`. If `hasMore:true`, use the returned `offset` with the same path. Empty and final pages report `hasMore:false`.
   - **Text:** `maxChars` limits the body. Lines and UTF-16 columns start at 1; `endLine` is inclusive. Only unfinished text ends with `[Page]`: pass its fields with the same path to continue. Text and directory pages each fit within 50,000 UTF-16 units including the footer.
   - **Image:** PNG, JPEG, GIF and WebP are returned as images without pagination.
-- `write_file(path, content)` creates or overwrites a file.
 - `edit_file_by_replace(path, oldText, newText)` replaces a block of text.
 
 ### Workspace teams (custom MCP requests)
@@ -311,7 +309,7 @@ This is not an authentication or lifecycle bypass: malformed CLI arguments, Dock
 **Troubleshooting folder ZIP downloads:** If the App still packs inside the download prepare request or does not recognize the archive methods, check that the endpoint is running 2.2.2, then reconnect MCP and reopen Files to load matching assets. While the App is packing, no browser download has started. Check available staff staging space and keep the App connected; if the job expires or fails, address the reported cause before explicitly starting a new download. After handoff, check the browser’s download history.
 
 ### 2. Skill & Profile Ecosystem (`--profile`)
-`staff-mcp` acts as an "AI Workspace Configurator". It uses a **5-tier Cascade Resolution** architecture to load role-specific skills (SOPs & Prompts) dynamically, all under the unified `.staff` directory convention:
+`staff-mcp` acts as an "AI Workspace Configurator". It uses a **5-tier Cascade Resolution** architecture to load role-specific skills (instructions and workflows) dynamically, all under the unified `.staff` directory convention:
 
 | Priority | Tier | Path | Watch |
 |:---:|:---|:---|:---:|
@@ -323,19 +321,19 @@ This is not an authentication or lifecycle bypass: malformed CLI arguments, Dock
 
 **Profile** is an additive parameter — tiers 1 and 4 are always loaded regardless of profile. Tiers 2, 3, and 5 append profile-specific paths. When skills with the same name exist at multiple tiers, the higher-priority one wins (merge with override, not whole-tier replacement).
 
-Only the project-level `.staff/skills/` directory is live-watched. The directory is auto-created on startup if absent, and auto-recovered if deleted at runtime. Other tiers have no automatic change notification; explicit skill calls and standard discovery re-read current selections. Restart refreshes the legacy tool/prompt descriptions for those tiers.
+Only the project-level `.staff/skills/` directory is live-watched. The directory is auto-created on startup if absent, and auto-recovered if deleted at runtime. Other tiers have no automatic change notification; explicit skill calls and standard discovery re-read current selections. Restarting refreshes the `skill` tool description for those tiers.
 
 Switch roles on the fly:
 ```bash
 node /path/to/staff-mcp/dist/src/index.js --profile default
-node /path/to/staff-mcp/dist/src/index.js --profile android-reverse
+node /path/to/staff-mcp/dist/src/index.js --profile my-project
 ```
 
 ### Standard Skills publication
 
 The official `io.modelcontextprotocol/skills` extension publishes `skills/list` and `skills/get`, with raw-file manifest sizes and SHA-256 digests generated by the SDK. A `skill://staff/{+path}` resource template serves selected skill files; ordinary file-root templates are unchanged, and `resources/list` still returns no concrete resources and rejects any supplied cursor. Skills do not expand file-tool or File App roots.
 
-The existing SkillManager remains the selection authority, including profile precedence. Invalid standard entries are omitted without selecting a lower-priority duplicate or renaming legacy skills. Per-skill scans are bounded to 512 files and 16 MiB; traversal, symlink escapes and special files are rejected. Nested skill files remain ordinary supporting content of their parent; reading nested markdown does not activate its frontmatter. Reads do not execute scripts, install dependencies or grant tools. The compatible chat host uses current resource permissions, verifies static manifests with the official `SkillsClient`, and keeps origin labels; legacy clients continue using the old tools/prompts. These features are included in 2.2.0; publishing the package does not automatically upgrade the host or endpoints.
+The existing SkillManager remains the selection authority, including profile precedence. Invalid standard entries are omitted without selecting a lower-priority duplicate or renaming legacy skills. Per-skill scans are bounded to 512 files and 16 MiB; traversal, symlink escapes and special files are rejected. Nested skill files remain ordinary supporting content of their parent; reading nested markdown does not activate its frontmatter. Reads do not execute scripts, install dependencies or grant tools. The compatible chat host uses current resource permissions, verifies static manifests with the official `SkillsClient`, and keeps origin labels. These features are included in 2.2.0; publishing the package does not automatically upgrade the host or endpoints.
 
 The legacy `skill` and `read_skill_file` definitions explicitly carry `_meta["chat-ai/skill-compatibility"] = true`. A paired host that supports standard Skills consolidates fresh model menus and manual calls into platform skill tools; the server retains the original tools for older clients. The marker is a host integration hint, not an MCP-standard permission or a change to the tools' execution contract.
 
@@ -357,7 +355,13 @@ A new legacy HTTP session requires a POST initialize request without an MCP sess
 
 ### Managed child MCP sessions
 
-`manage_mcp_session` reserves its session ID and capacity before asynchronous startup. A starting session can be stopped; late connection completion cannot restore it. Stopping attempts owned HTTP process-group cleanup even when SDK close fails, and reports incomplete cleanup as an error while retaining the session for retry. Connection/process exits no longer leave a ready session. These sessions expose standard nested tools, not a transparent Apps/data proxy or per-chat OS sandbox.
+`manage_mcp_session` starts **stdio only** (`action: "start"`, `sessionId`, `command`, optional `args`, `env` and `cwd`). Use 1–64 letters, digits, `_`, `-`, or dots (not a leading dot). A reserved ID can be reused after successful cleanup. `list`, `start` and `stop` report shared slot usage in `structuredContent`. `explore_mcp_session` lists one signature per tool (`?` marks optional arguments); use `query` to filter or `toolName` for the full input schema. `call_mcp_session_tool` accepts `sessionId`, `tool`, an optional `arguments` object and optional `timeoutMs` (1–3600000 ms for discovery and invocation). A timeout does not establish whether the tool ran. Do not replay unknown operations. HTTP child launch and port selection have been removed; this does not change the outer HTTP server.
+
+Explicit `cwd` uses the command directory policy and resolves relative to the workspace. Omit it to inherit the process directory. Startup failures can include process exit information and the tail of stderr.
+
+Sessions are shared within the staff environment, not private to a chat. In a marked chat-ai Docker environment, established children survive all business stdio disconnects without a timeout. They occupy slots until explicitly stopped, the child exits or the container stops. The manager exits about one second after the last slot is released, even with subscribers connected. Sessions do not survive a container restart. Host and other process-local modes stop children on service shutdown.
+
+Reconnecting requires the same staff version and configuration. Upgrading does not replace a running manager. Before changing versions or configuration, stop existing sessions with the matching setup or save your work and restart the container.
 
 ### 3. Built-in `skill-manager`
 Out of the box, the AI assistant knows how to manage its own skills! You can simply ask it to:
@@ -393,7 +397,7 @@ Stdio, reverse and legacy HTTP isolate commands by connection and clean up proce
 | :--- | :--- | :--- |
 | `-w, --working-dir` | Staff workspace and default file root / terminal cwd; not an OS sandbox | `process.cwd()` |
 | `-d, --allowed-dir` | Extra directories authorized for tools and, when enabled, file-app roots | `[]` |
-| `-r, --profile` | The active profile for skills (e.g., android-reverse) | `default` |
+| `-r, --profile` | The active profile for skills | `default` |
 | `--enable-lsp` | Legacy only. Built-in LSP has been removed. The flag is ignored with a warning on stderr; other tools remain available. Remove it from launch commands. | — |
 | `--docker` | Run inside a Docker container using this image | `undefined` |
 | `-D, --docker-args` | Extra args for `docker run` (e.g., `-e FOO=BAR`) | `[]` |
@@ -414,23 +418,6 @@ staff-mcp configures its Undici HTTP clients from `HTTP_PROXY` / `HTTPS_PROXY` (
 Reverse control and DATA use the same Undici proxy and TLS policy; the WebSocket has a separate lifecycle. Without explicit `--proxy`, `selectProxyForOrigin` selects HTTP(S) environment proxies and applies target `NO_PROXY`; HTTPS uses `HTTPS_PROXY` with `HTTP_PROXY` fallback, including lowercase variants. An explicit proxy overrides that selection. Proxy and target certificate verification remain enabled and redirects are not followed. This does not replace proxy authentication, CA trust, DNS or target reachability. Validate corporate WAN WebSocket, streaming/SSE and cancellation in the target network; local results do not establish that path's availability.
 
 In `--docker` mode the HTTP-client and reverse proxy settings are evaluated inside the container; Docker environment injection or explicit `--proxy` can supply them. For TLS interception, `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` adds trust rather than disabling certificate verification; certificate files must be visible inside the container, and native ABI/libc compatibility remains a deployment requirement.
-
-### Hardware Pass-through Example (Android Reverse Engineering)
-If you need the AI to interact with an Android device connected via USB while running inside a container, network-based ADB can be configured separately. These examples do not verify Docker Desktop mount/native prerequisites or device access; restrict ADB exposure to trusted peers:
-
-```bash
-# 1. Start ADB Server on the host machine listening on all interfaces:
-# adb kill-server && adb -a nodaemon server start
-
-# 2. Start staff-mcp with the ADB_SERVER_SOCKET environment variable injected
-# On Mac/Windows, if this hostname and the local Docker topology are available:
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest -D "-e ADB_SERVER_SOCKET=tcp:host.docker.internal:5037"
-
-# On Native Linux, use the actual reachable bridge address (example only):
-node /path/to/staff-mcp/dist/src/index.js --docker chineseastar/security:latest -D "-e ADB_SERVER_SOCKET=tcp:172.17.0.1:5037"
-
-# Network settings remain subject to Docker permissions and mount/native prerequisites.
-```
 
 ---
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.1 — 2027-01-01
+
+- **Breaking changes:** remove `write_file`, HTTP child launch, `port` and `transportType`. For nested stdio sessions, discover with `query` and call with `tool` and an `arguments` object instead of `method` and encoded `params`. Use an authorized shell to create or overwrite files. Refresh tool discovery after upgrading.
+- Keep shared child sessions alive across Docker business reconnects. Refresh occupancy on a later manager start, and report typed signatures and startup failures. Support `cwd` on start and `timeoutMs` on call. Give repeated stop requests fresh deadlines without duplicating cleanup.
+- Files: copy files and directories between compatible hosts, save to another MCP and cut/paste within one root. Preserve nested and empty directories without overwriting destinations. Copy includes the relative path; cancel stale cuts on copy and cancel a dropped folder only once.
+- Use the standard Skills extension and existing read-only compatibility tools instead of generating Prompts. Select skills with `$` in compatible Chat AI hosts. Remove the obsolete built-in Android reverse profile; user-installed skills are unaffected.
+- Use opaque 16-character command IDs. Treat IDs and cursors as opaque.
+
 ## 2.5.0 — 2026-12-30
 
 - Keep established nested MCP sessions across business stdio reconnects on supported chat-ai Docker environments. No automatic tool replay or container restart recovery.
