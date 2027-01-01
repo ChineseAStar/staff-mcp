@@ -275,7 +275,6 @@ export function createServerFactory(
     factory.subscribeCatalogUpdates = (notify) =>
         watchProjectSkills(workingDir, () => {
             notify.toolsChanged();
-            notify.promptsChanged();
             notify.resourcesChanged();
         });
     factory.validateResourceSubscription = (uri) =>

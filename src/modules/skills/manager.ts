@@ -137,7 +137,7 @@ export class SkillManager {
     return fs.realpathSync(absolute);
   }
 
-  /** Scanning feeds legacy tools/prompts too, so reject unsafe files before parsing. */
+  /** Scanning feeds legacy tools too, so reject unsafe files before parsing. */
   private static readManifestSync(filePath: string): string {
     const directory = this.validateDirectorySync(path.dirname(filePath));
     const target = path.join(directory, path.basename(filePath));

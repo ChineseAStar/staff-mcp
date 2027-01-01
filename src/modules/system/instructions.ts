@@ -47,7 +47,6 @@ ${modeGuidance}
 Cross-tool workflow:
 - If the target file is already known, inspect it directly. If the relevant location is unclear, inspect or search the workspace first.
 - Before broad refactors, search for all affected usages, then make focused edits and verify the result.
-- When an available skill matches the task, load it with 'skill' and follow its workflow.
 - Verify meaningful code changes with the most relevant build, checks, or tests available in the workspace.
 
 ${getWorkspaceArtifactPolicy()}
