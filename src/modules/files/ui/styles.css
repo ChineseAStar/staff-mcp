@@ -85,6 +85,7 @@ input[type='checkbox'] {
     overflow: hidden;
 }
 .topbar {
+    position: relative;
     display: flex;
     gap: 3px;
     align-items: center;
@@ -94,6 +95,36 @@ input[type='checkbox'] {
     background: var(--app-panel-solid);
     flex: none;
     z-index: 5;
+}
+.topbar .upload-button {
+    padding: 4px 6px;
+    gap: 4px;
+    border: 0;
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+    font-size: var(--font-size-small);
+}
+.menu-anchor.upload-menu {
+    position: static;
+}
+.upload-menu .overflow-menu {
+    right: 8px;
+    min-width: 0;
+    width: min(244px, 100cqi - 16px);
+}
+.menu-target,
+.upload-target {
+    padding: 6px 9px;
+    max-height: 6em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font-size: var(--font-size-small);
+    color: var(--text-tertiary);
+}
+.upload-target bdi {
+    color: var(--text-primary);
+    font-weight: 600;
 }
 .file-operation-status {
     max-width: 80px;
@@ -270,6 +301,7 @@ input[type='checkbox'] {
     -webkit-user-select: none !important;
 }
 .directory-panel {
+    container: file-tree / inline-size;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -1054,6 +1086,19 @@ progress::-moz-progress-bar {
         display: none;
     }
 }
+@container file-tree (max-width: 259px) {
+    .upload-button span {
+        display: none;
+    }
+    .topbar {
+        flex-wrap: wrap;
+        gap: 1px;
+        padding-inline: 4px;
+    }
+    .root-select {
+        max-width: 30%;
+    }
+}
 @container file-app (max-width: 359px) {
     .topbar {
         gap: 1px;
@@ -1137,8 +1182,7 @@ progress::-moz-progress-bar {
 }
 .folder-drop-preparation {
     display: flex;
-    order: 2;
-    flex: 1 0 100%;
+    flex: none;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1175,6 +1219,9 @@ progress::-moz-progress-bar {
 }
 .tree-chevron.expanded {
     transform: rotate(90deg);
+}
+.file-row.cut-source .entry-open {
+    opacity: 0.55;
 }
 .file-row.current-file {
     color: var(--color-primary);

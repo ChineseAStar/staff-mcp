@@ -34,6 +34,12 @@ export function FileContextMenu({
             if (!node.contains(event.target as Node)) close.current();
         };
         const scroll = (event: Event) => {
+            // Selecting the context row auto-scrolls its breadcrumb, not the tree.
+            if (
+                event.target instanceof Element &&
+                event.target.matches('.breadcrumbs')
+            )
+                return;
             if (!(event.target instanceof Node) || !node.contains(event.target))
                 close.current();
         };

@@ -13,6 +13,7 @@ import { formatDate, formatSize, Icon } from './ui';
 import type { IconName } from './ui';
 import { parentPath, withinPath } from './tree-types';
 import type { Entry } from './tree-types';
+import type { useFileClipboard } from './useFileClipboard';
 import type { DirectoryTree as TreeState } from './useDirectoryTree';
 
 interface Props {
@@ -23,6 +24,7 @@ interface Props {
     activePath?: string;
     locateRequest?: { path: string };
     interactionEpoch: number;
+    clipboard: ReturnType<typeof useFileClipboard>;
     uploadAllowed: boolean;
     hostDropScope: string;
     hostDropEnabled: boolean;
@@ -104,6 +106,7 @@ export function DirectoryTree({
     activePath,
     locateRequest,
     interactionEpoch,
+    clipboard,
     uploadAllowed,
     hostDropScope,
     hostDropEnabled,
@@ -306,6 +309,43 @@ export function DirectoryTree({
         if (tree.expanded.has(entry.path)) tree.collapse(entry.path);
         else tree.expand(entry.path);
     };
+    // Don't prevent V on keydown: only the native paste event can tell us
+    // whether to upload real system files instead of using the app clipboard.
+    const pasteKey = useRef<HTMLElement | null>(null);
+    const shortcut = (event: KeyboardEvent<HTMLDivElement>, entry?: Entry) => {
+        pasteKey.current = null;
+        if (
+            !available ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.altKey ||
+            event.shiftKey ||
+            editingTarget(event.target) ||
+            document.querySelector('[role="dialog"]')
+        )
+            return;
+        if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey) {
+            if (!clipboard.clear()) return;
+        } else {
+            if (
+                event.ctrlKey === event.metaKey ||
+                window.getSelection()?.isCollapsed === false
+            )
+                return;
+            const key = event.key.toLowerCase();
+            if (key === 'v' && clipboard.canPaste) {
+                if (!event.repeat) pasteKey.current = event.currentTarget;
+                return;
+            }
+            if (!entry || (key !== 'c' && key !== 'x')) return;
+            const action = key === 'c' ? 'copy' : 'cut';
+            if (!clipboard.allows(action, entry)) return;
+            if (!event.repeat) void clipboard.sourceAction(action, entry);
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    };
     const keyboard = (event: KeyboardEvent<HTMLDivElement>, entry: Entry) => {
         if (
             event.key === 'ContextMenu' ||
@@ -319,6 +359,7 @@ export function DirectoryTree({
             return;
         }
         if (event.target !== event.currentTarget) return;
+        shortcut(event, entry);
         const index = visible.findIndex((item) => item.path === entry.path);
         if (
             ![
@@ -571,7 +612,7 @@ export function DirectoryTree({
                             onKeyDown={(event) => keyboard(event, entry)}
                         >
                             <div
-                                className={`file-row ${selectedPath === entry.path ? 'selected' : ''} ${activePath === entry.path ? 'current-file' : ''} ${dropTarget?.row === entry.path ? 'drop-target' : ''}`}
+                                className={`file-row ${clipboard.cutPath === entry.path ? 'cut-source' : ''} ${selectedPath === entry.path ? 'selected' : ''} ${activePath === entry.path ? 'current-file' : ''} ${dropTarget?.row === entry.path ? 'drop-target' : ''}`}
                                 data-entry-path={entry.path}
                                 data-upload-directory={
                                     isDirectory
@@ -688,10 +729,20 @@ export function DirectoryTree({
             aria-label="文件目录树"
             tabIndex={0}
             onPointerDown={startPress}
+            onKeyUp={() => {
+                pasteKey.current = null;
+            }}
+            onBlur={() => {
+                pasteKey.current = null;
+            }}
             onPaste={(event) => {
+                const fileShortcut = pasteKey.current === event.target;
+                pasteKey.current = null;
                 if (
+                    event.defaultPrevented ||
                     editingTarget(event.target) ||
-                    !(event.nativeEvent instanceof ClipboardEvent)
+                    !(event.nativeEvent instanceof ClipboardEvent) ||
+                    !event.clipboardData
                 )
                     return;
                 if (hasDirectoryPayload(event.clipboardData)) {
@@ -701,7 +752,13 @@ export function DirectoryTree({
                     return;
                 }
                 const files = transferFiles(event.clipboardData);
-                if (!files.length) return;
+                if (
+                    !files.length &&
+                    (!fileShortcut ||
+                        !clipboard.canPaste ||
+                        hasFilePayload(event.clipboardData))
+                )
+                    return;
                 event.preventDefault();
                 event.stopPropagation();
                 // Keyboard focus is on treeitem, while pointer targets are on
@@ -710,10 +767,10 @@ export function DirectoryTree({
                 const target = focused.matches('[role="treeitem"]')
                     ? focused.querySelector<HTMLElement>(':scope > .file-row')!
                     : focused;
-                onPasteFiles(
-                    namePastedFiles(files),
-                    dragTarget(target).directory,
-                );
+                const directory = dragTarget(target).directory;
+                if (files.length)
+                    onPasteFiles(namePastedFiles(files), directory);
+                else void clipboard.paste(directory);
             }}
             onDragEnter={(event) => {
                 if (hasFilePayload(event.dataTransfer)) hostDrop.activate();
@@ -757,6 +814,7 @@ export function DirectoryTree({
             }}
             onKeyDown={(event) => {
                 if (event.target !== event.currentTarget) return;
+                shortcut(event);
                 if (
                     event.key === 'ContextMenu' ||
                     (event.shiftKey && event.key === 'F10')

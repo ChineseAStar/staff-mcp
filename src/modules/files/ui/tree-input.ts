@@ -102,7 +102,7 @@ export type UploadEntry =
     | { directory: true; relativePath: string; file?: never };
 
 const folderDropHelp =
-    '拖放区域尚未就绪，请重新拖入并在目标高亮后松手，或在目录菜单使用“上传文件夹”（菜单无法保留空目录）。';
+    '拖放区域尚未就绪，请重新拖入并在目标高亮后松手，或在顶部“上传”菜单选择“上传文件夹”（选择器无法保留空目录）。';
 
 // Opaque iframes cannot enumerate directory entries. Only the opted-in host
 // bridge does that; direct drops keep the ordinary captured-File fallback.

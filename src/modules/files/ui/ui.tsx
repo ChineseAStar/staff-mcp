@@ -22,6 +22,8 @@ const paths = {
     upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
     download: 'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',
     transfers: 'M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4',
+    cut: 'M9 6a3 3 0 1 0-6 0 3 3 0 1 0 6 0M9 18a3 3 0 1 0-6 0 3 3 0 1 0 6 0M8 8l13 13M8 16 21 3',
+    paste: 'M9 5H5v16h14V5h-4M9 3h6v4H9ZM9 12h6m-6 4h4',
     copy: 'M8 8h13v13H8ZM16 8V3H3v13h5',
     edit: 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z',
     move: 'M12 3v18M3 12h18m-6-6-3-3-3 3m0 12 3 3 3-3M6 9l-3 3 3 3m12 0 3-3-3-3',

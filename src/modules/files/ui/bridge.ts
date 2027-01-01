@@ -111,6 +111,13 @@ class FileManagerBridge {
     private streamOpening = false;
     private listeners = new Set<() => void>();
     private progressListeners = new Set<(progress: TransferProgress) => void>();
+    private relayEnabled = false;
+    private directoryRelayEnabled = false;
+    private clipboardAvailable = false;
+    private clipboardListeners = new Set<(available: boolean) => void>();
+    private savedListeners = new Set<
+        (rootId: string, directory: string) => void
+    >();
     private hostDropListeners = new Set<(event: HostDropEvent) => void>();
     private state: Lifecycle = {
         enabled: false,
@@ -160,6 +167,9 @@ class FileManagerBridge {
         }
         clearInterval(this.readyTimer);
         window.removeEventListener('message', this.connect);
+        this.relayEnabled = data.fileRelay === true;
+        this.directoryRelayEnabled =
+            this.relayEnabled && data.directoryRelay === true;
         this.port = event.ports[0];
         this.port.onmessage = this.receive;
         this.port.onmessageerror = () => {
@@ -178,6 +188,26 @@ class FileManagerBridge {
     private receive = (event: MessageEvent) => {
         const data = event.data;
         if (!data || typeof data !== 'object') return;
+        if (data.type === 'file-clipboard') {
+            if (this.relayEnabled && typeof data.available === 'boolean') {
+                this.clipboardAvailable = data.available;
+                for (const listener of this.clipboardListeners)
+                    listener(data.available);
+            }
+            return;
+        }
+        if (data.type === 'file-saved') {
+            if (
+                this.relayEnabled &&
+                typeof data.rootId === 'string' &&
+                data.rootId &&
+                typeof data.path === 'string'
+            ) {
+                for (const listener of this.savedListeners)
+                    listener(data.rootId, data.path);
+            }
+            return;
+        }
         if (data.type === 'theme-font-ranges') {
             watchFontSlices(data.ranges, (indices) => {
                 this.port?.postMessage({
@@ -345,6 +375,30 @@ class FileManagerBridge {
         this.progressListeners.add(listener);
         return () => {
             this.progressListeners.delete(listener);
+        };
+    }
+
+    get fileRelay() {
+        return this.relayEnabled;
+    }
+
+    get directoryRelay() {
+        return this.directoryRelayEnabled;
+    }
+
+    onFileClipboard(listener: (available: boolean) => void) {
+        this.clipboardListeners.add(listener);
+        // The initial push can precede the first React effect.
+        listener(this.clipboardAvailable);
+        return () => {
+            this.clipboardListeners.delete(listener);
+        };
+    }
+
+    onFileSaved(listener: (rootId: string, directory: string) => void) {
+        this.savedListeners.add(listener);
+        return () => {
+            this.savedListeners.delete(listener);
         };
     }
 

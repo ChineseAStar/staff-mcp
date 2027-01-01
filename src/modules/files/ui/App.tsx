@@ -20,6 +20,7 @@ import {
     validateHostDropEntries,
 } from './tree-input';
 import type { HostDropEvent, HostDropLayout } from './host-file-drop';
+import { useFileClipboard } from './useFileClipboard';
 import { useDirectoryTree } from './useDirectoryTree';
 import type { InitialPage } from './useDirectoryTree';
 import { parentPath, withinPath } from './tree-types';
@@ -83,9 +84,7 @@ interface Creation {
     epoch: number;
 }
 
-type MenuTarget =
-    | { kind: 'entry'; entry: Entry }
-    | { kind: 'folder'; directory: string };
+type MenuTarget = { kind: 'entry'; entry: Entry } | { kind: 'blank' };
 
 type Dialog =
     | {
@@ -290,7 +289,7 @@ export function App() {
     const [dialogBusy, setDialogBusy] = useState(false);
     const [dialogError, setDialogError] = useState('');
     const [showTransfers, setShowTransfers] = useState(false);
-    const [menu, setMenu] = useState<'editor' | null>(null);
+    const [menu, setMenu] = useState<'editor' | 'upload' | null>(null);
     const uploadTarget = useRef<
         | {
               rootId: string;
@@ -365,12 +364,21 @@ export function App() {
     const tree = useDirectoryTree(rootId, available, initialPage);
     const treeRef = useRef(tree);
     treeRef.current = tree;
-    const refresh = () => {
+    useEffect(
+        () =>
+            bridge.onFileSaved((targetRoot, path) => {
+                treeRef.current.refreshDirectory(targetRoot, path);
+            }),
+        [],
+    );
+    const refresh = (path: string) => {
         cancelCreation();
         actionIntent.current++;
         setStatLoading(false);
         setContextMenu(undefined);
-        tree.refreshDirectory(rootId, directory);
+        // A context-menu refresh can target a never-opened folder.
+        if (tree.directories.has(path)) tree.refreshDirectory(rootId, path);
+        else if (path) tree.expand(path);
     };
     const transfers = useTransfers(available, (targetRoot, path) => {
         tree.refreshDirectory(targetRoot, parentPath(path));
@@ -440,10 +448,11 @@ export function App() {
     useEffect(() => {
         setContextMenu(undefined);
         setTabMenu(undefined);
+        setMenu(null);
         if (mobilePane === 'editor') cancelCreation();
         actionIntent.current++;
         setStatLoading(false);
-    }, [rootId, available, mobilePane]);
+    }, [rootId, available, mobilePane, lifecycle.visible]);
 
     useEffect(() => {
         cancelCreation();
@@ -812,10 +821,11 @@ export function App() {
         )
             return;
         if (
-            dialogBusy &&
-            dialog &&
-            'target' in dialog &&
-            affected(tab, dialog.rootId, dialog.target.path)
+            movingTab(tab) ||
+            (dialogBusy &&
+                dialog &&
+                'target' in dialog &&
+                affected(tab, dialog.rootId, dialog.target.path))
         ) {
             setNotice({
                 kind: 'info',
@@ -939,6 +949,109 @@ export function App() {
         setTabMenu({ tabId, trigger, x, y });
     };
 
+    const moveEntry = async (
+        targetRoot: string,
+        from: string,
+        version: string,
+        to: string,
+    ) => {
+        const parent = parentPath(from);
+        if (to === from) throw new Error('目标与当前路径相同。');
+        if (withinPath(to, from))
+            throw new Error('不能将文件夹移入自身或其子目录。');
+        if (
+            tabsRef.current.some(
+                (tab) =>
+                    tab.rootId === targetRoot &&
+                    withinPath(tab.path, to) &&
+                    !affected(tab, targetRoot, from),
+            )
+        ) {
+            throw new Error(
+                '目标路径有已打开的标签。请先关闭目标标签，避免混淆编辑缓冲区。',
+            );
+        }
+        const result = await bridge.request<{ version?: string }>('move', {
+            rootId: targetRoot,
+            from,
+            to,
+            expectedVersion: version,
+        });
+        setTabs((current) =>
+            current.map((tab) => {
+                if (!affected(tab, targetRoot, from)) return tab;
+                const path = `${to}${tab.path.slice(from.length)}`;
+                return {
+                    ...tab,
+                    path,
+                    name: fileName(path),
+                    version:
+                        tab.path === from && tab.version === version
+                            ? (result.version ?? tab.version)
+                            : tab.version,
+                };
+            }),
+        );
+        clipboard.forgetCut(targetRoot, from);
+        treeRef.current.removeSubtree(targetRoot, from);
+        treeRef.current.removeSubtree(targetRoot, to);
+        treeRef.current.refreshDirectory(targetRoot, parent);
+        if (parentPath(to) !== parent)
+            treeRef.current.refreshDirectory(targetRoot, parentPath(to));
+        if (actionContext.current.rootId === targetRoot) {
+            const currentDirectory = actionContext.current.directory;
+            if (withinPath(currentDirectory, from)) {
+                const next = `${to}${currentDirectory.slice(from.length)}`;
+                setDirectory(next);
+                treeRef.current.reveal(next, true);
+            }
+            setSelected(undefined);
+        }
+    };
+
+    const [movingSource, setMovingSource] = useState<{
+        rootId: string;
+        path: string;
+    }>();
+    const movingTab = (tab: FileTab) =>
+        !!movingSource && affected(tab, movingSource.rootId, movingSource.path);
+    const clipboard = useFileClipboard({
+        rootId,
+        available,
+        writable: canWrite(rootId),
+        notify: setNotice,
+        copyText: copy,
+        assertSaved: (path) => {
+            for (const tab of tabsRef.current) {
+                if (!affected(tab, rootId, path)) continue;
+                if (isDirty(tab))
+                    throw new Error(
+                        `${tab.name} 有未保存的编辑，请先保存后再操作。`,
+                    );
+                if (tab.busy || savingTabs.current.has(tab.id))
+                    throw new Error('文件正在读写，请稍后再试。');
+            }
+        },
+        move: async (source, destination) => {
+            if (openingPaths.current.size)
+                throw new Error('文件正在打开，请稍后再移动。');
+            const to = joinPath(destination, fileName(source.path));
+            if (
+                tree.directories
+                    .get(destination)
+                    ?.entries.some((entry) => entry.path === to)
+            )
+                throw new Error('目标已存在，不能覆盖。');
+            setMovingSource(source);
+            try {
+                await moveEntry(source.rootId, source.path, source.version, to);
+                setNotice({ kind: 'success', text: `已移动到 ${to}` });
+            } finally {
+                setMovingSource(undefined);
+            }
+        },
+    });
+
     const beginAction = async (
         kind: 'rename' | 'move' | 'delete',
         targetRoot: string,
@@ -1005,26 +1118,20 @@ export function App() {
         x: number,
         y: number,
     ) => {
-        if (!available) return;
+        if (!available || movingSource) return;
         cancelCreation();
         actionIntent.current++;
         setStatLoading(false);
         setMenu(null);
         setTabMenu(undefined);
         if (target.kind === 'entry') selectEntry(target.entry);
-        else {
-            setSelected(undefined);
-            setDirectory(target.directory);
-        }
         setContextMenu({ rootId, target, trigger, x, y });
     };
 
-    const attachFile = async (
+    const referenceFile = async (
         targetRoot: string,
         path: string,
         name: string,
-        size: number,
-        mode: 'reference' | 'content' = 'reference',
     ) => {
         if (!available || attachmentPending.current) return;
         if (
@@ -1037,14 +1144,7 @@ export function App() {
         ) {
             setNotice({
                 kind: 'error',
-                text: `${name} 有未保存的编辑，请先保存后再${mode === 'reference' ? '引用文件' : '附加内容'}。不会自动保存或使用旧的磁盘内容。`,
-            });
-            return;
-        }
-        if (mode === 'content' && size > 256 * 1024) {
-            setNotice({
-                kind: 'error',
-                text: `${name} 超过附件 256 KiB 限制，不能添加到对话。`,
+                text: `${name} 有未保存的编辑，请先保存后再引用文件。不会自动保存或使用旧的磁盘内容。`,
             });
             return;
         }
@@ -1058,23 +1158,19 @@ export function App() {
             }>('attachResource', {
                 uri: `staff-file://${targetRoot}/${path.split('/').map(encodeURIComponent).join('/')}`,
                 title: name,
-                mode,
+                mode: 'reference',
             });
             if (result.attached !== true)
                 throw new Error('宿主未确认添加文件。');
-            if (mode === 'reference')
-                setNotice({
-                    kind: 'success',
-                    text: '已引用文件；只引用，未附加正文，不会自动发送。',
-                });
+            setNotice({
+                kind: 'success',
+                text: '已引用文件；只引用，未附加正文，不会自动发送。',
+            });
         } catch (error) {
-            const message =
-                mode === 'content' &&
-                error instanceof BridgeError &&
-                error.code === 'TOO_LARGE'
-                    ? '附件上限为 256 KiB，文件未添加；下载不能绕过附件限制。'
-                    : errorMessage(error);
-            setNotice({ kind: 'error', text: `${name}：${message}` });
+            setNotice({
+                kind: 'error',
+                text: `${name}：${errorMessage(error)}`,
+            });
         } finally {
             attachmentPending.current = false;
             setAttaching(undefined);
@@ -1217,73 +1313,15 @@ export function App() {
                     throw new Error(
                         '重命名只填写名称。需要更换目录时请使用“移动”。',
                     );
-                const parent = dialog.target.path
-                    .split('/')
-                    .slice(0, -1)
-                    .join('/');
+                const parent = parentPath(dialog.target.path);
                 const to =
                     dialog.kind === 'rename' ? joinPath(parent, value) : value;
-                if (to === dialog.target.path)
-                    throw new Error('目标与当前路径相同。');
-                if (
-                    tabsRef.current.some(
-                        (tab) =>
-                            tab.rootId === dialog.rootId &&
-                            (tab.path === to ||
-                                tab.path.startsWith(`${to}/`)) &&
-                            !affected(tab, dialog.rootId, dialog.target.path),
-                    )
-                ) {
-                    throw new Error(
-                        '目标路径有已打开的标签。请先关闭目标标签，避免混淆编辑缓冲区。',
-                    );
-                }
-                const result = await bridge.request<{ version?: string }>(
-                    'move',
-                    {
-                        rootId: dialog.rootId,
-                        from: dialog.target.path,
-                        to,
-                        expectedVersion: dialog.target.version,
-                    },
-                );
-                setTabs((current) =>
-                    current.map((tab) => {
-                        if (!affected(tab, dialog.rootId, dialog.target.path))
-                            return tab;
-                        const path = `${to}${tab.path.slice(dialog.target.path.length)}`;
-                        return {
-                            ...tab,
-                            path,
-                            name: fileName(path),
-                            version:
-                                tab.path === dialog.target.path &&
-                                tab.version === dialog.target.version
-                                    ? (result.version ?? tab.version)
-                                    : tab.version,
-                        };
-                    }),
-                );
-                treeRef.current.removeSubtree(
+                await moveEntry(
                     dialog.rootId,
                     dialog.target.path,
+                    dialog.target.version,
+                    to,
                 );
-                treeRef.current.removeSubtree(dialog.rootId, to);
-                treeRef.current.refreshDirectory(dialog.rootId, parent);
-                if (parentPath(to) !== parent)
-                    treeRef.current.refreshDirectory(
-                        dialog.rootId,
-                        parentPath(to),
-                    );
-                if (actionContext.current.rootId === dialog.rootId) {
-                    const currentDirectory = actionContext.current.directory;
-                    if (withinPath(currentDirectory, dialog.target.path)) {
-                        const next = `${to}${currentDirectory.slice(dialog.target.path.length)}`;
-                        setDirectory(next);
-                        treeRef.current.reveal(next, true);
-                    }
-                    setSelected(undefined);
-                }
                 setDialog(undefined);
                 setNotice({
                     kind: 'success',
@@ -1303,6 +1341,7 @@ export function App() {
                     recursive: fields.has('recursive'),
                     expectedVersion: dialog.target.version,
                 });
+                clipboard.forgetCut(dialog.rootId, dialog.target.path);
                 const remaining = tabsRef.current.filter(
                     (tab) => !affected(tab, dialog.rootId, dialog.target.path),
                 );
@@ -1524,7 +1563,7 @@ export function App() {
             epoch: actionContext.current.epoch,
             folder,
         };
-        setContextMenu(undefined);
+        setMenu(null);
         uploadInput.current.webkitdirectory = folder;
         uploadInput.current.value = '';
         uploadInput.current.click();
@@ -1605,16 +1644,20 @@ export function App() {
 
     const parentDirectory = directory.split('/').slice(0, -1).join('/');
 
+    const uploadPath = `${root?.name ?? rootId}:/${directory}`;
     const contextEntry =
         contextMenu?.target.kind === 'entry'
             ? contextMenu.target.entry
             : undefined;
     const contextDirectory =
-        contextMenu?.target.kind === 'folder'
-            ? contextMenu.target.directory
+        contextMenu?.target.kind === 'blank'
+            ? ''
             : contextEntry?.type === 'directory'
               ? contextEntry.path
               : undefined;
+
+    const writableEntry =
+        contextEntry && contextEntry.type !== 'symlink' && canWrite(rootId);
 
     const fileMenuAction = (action: () => void) => {
         setMenu(null);
@@ -1691,12 +1734,12 @@ export function App() {
                     ))}
                 </FileContextMenu>
             )}
-            {contextMenu && (
+            {contextMenu && contextMenu.rootId === rootId && available && (
                 <FileContextMenu
                     label={
                         contextEntry
                             ? `${contextEntry.name} 的操作`
-                            : '根目录的操作'
+                            : '文件列表操作'
                     }
                     x={contextMenu.x}
                     y={contextMenu.y}
@@ -1706,141 +1749,79 @@ export function App() {
                     {contextDirectory !== undefined && (
                         <>
                             <button
-                                type="button"
                                 role="menuitem"
-                                disabled={!canWrite(contextMenu.rootId)}
-                                onClick={() =>
-                                    beginCreate(
-                                        'create',
-                                        contextMenu.rootId,
-                                        contextDirectory,
-                                        contextMenu.trigger,
-                                    )
-                                }
+                                onClick={() => refresh(contextDirectory)}
                             >
-                                <Icon name="file" />
-                                新建文件
+                                <Icon name="refresh" />
+                                刷新
                             </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                disabled={!canWrite(contextMenu.rootId)}
-                                onClick={() =>
-                                    beginCreate(
-                                        'mkdir',
-                                        contextMenu.rootId,
-                                        contextDirectory,
-                                        contextMenu.trigger,
-                                    )
-                                }
-                            >
-                                <Icon name="folder" />
-                                新建文件夹
-                            </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                disabled={!canWrite(contextMenu.rootId)}
-                                onClick={() =>
-                                    beginUpload(
-                                        contextMenu.rootId,
-                                        contextDirectory,
-                                    )
-                                }
-                            >
-                                <Icon name="upload" />
-                                上传文件
-                            </button>
-                            <button
-                                role="menuitem"
-                                disabled={!canWrite(contextMenu.rootId)}
-                                title="保留相对路径；不会上传浏览器未提供的空目录，覆盖需逐文件确认"
-                                onClick={() =>
-                                    beginUpload(
-                                        contextMenu.rootId,
-                                        contextDirectory,
-                                        true,
-                                    )
-                                }
-                            >
-                                <Icon name="folder" />
-                                上传文件夹（不含空目录）
-                            </button>
+                            {!contextEntry && canWrite(rootId) && (
+                                <div className="menu-target">
+                                    目标：根目录 /
+                                </div>
+                            )}
+                            {canWrite(rootId) &&
+                                (['create', 'mkdir'] as const).map((kind) => (
+                                    <button
+                                        key={kind}
+                                        role="menuitem"
+                                        onClick={() =>
+                                            beginCreate(
+                                                kind,
+                                                rootId,
+                                                contextDirectory,
+                                                contextMenu.trigger,
+                                            )
+                                        }
+                                    >
+                                        <Icon
+                                            name={
+                                                kind === 'create'
+                                                    ? 'file'
+                                                    : 'folder'
+                                            }
+                                        />
+                                        {kind === 'create'
+                                            ? '新建文件'
+                                            : '新建文件夹'}
+                                    </button>
+                                ))}
+                            {clipboard.canPaste && (
+                                <button
+                                    role="menuitem"
+                                    aria-keyshortcuts="Control+V Meta+V"
+                                    title={`粘贴到 ${root?.name ?? rootId}:/${contextDirectory}（Ctrl/Cmd+V）`}
+                                    onClick={() => {
+                                        setContextMenu(undefined);
+                                        void clipboard.paste(contextDirectory);
+                                    }}
+                                >
+                                    <Icon name="paste" />
+                                    粘贴
+                                </button>
+                            )}
                             {contextEntry && <div role="separator" />}
                         </>
                     )}
                     {contextEntry && (
                         <>
-                            <button
-                                role="menuitem"
-                                disabled={
-                                    !available ||
-                                    contextEntry.type === 'symlink'
-                                }
-                                onClick={() => {
-                                    const target = contextMenu;
-                                    setContextMenu(undefined);
-                                    if (contextEntry.type === 'directory')
-                                        navigate(
-                                            contextEntry.path,
-                                            target.rootId,
-                                        );
-                                    else
-                                        void openPath(
-                                            target.rootId,
-                                            contextEntry.path,
-                                            contextEntry,
-                                        );
-                                }}
-                            >
-                                <Icon
-                                    name={
-                                        contextEntry.type === 'directory'
-                                            ? 'folder'
-                                            : 'file'
-                                    }
-                                />
-                                打开
-                            </button>
                             {contextEntry.type === 'file' && (
-                                <>
-                                    {(['reference', 'content'] as const).map(
-                                        (mode) => (
-                                            <button
-                                                key={mode}
-                                                role="menuitem"
-                                                disabled={
-                                                    !available ||
-                                                    !!attaching ||
-                                                    (mode === 'content' &&
-                                                        contextEntry.size >
-                                                            256 * 1024)
-                                                }
-                                                title={
-                                                    mode === 'reference'
-                                                        ? '只引用文件，未附加正文；有未保存编辑时请先保存'
-                                                        : '附加已保存的正文，上限 256 KiB；有未保存编辑时请先保存'
-                                                }
-                                                onClick={() => {
-                                                    const target = contextMenu;
-                                                    setContextMenu(undefined);
-                                                    void attachFile(
-                                                        target.rootId,
-                                                        contextEntry.path,
-                                                        contextEntry.name,
-                                                        contextEntry.size,
-                                                        mode,
-                                                    );
-                                                }}
-                                            >
-                                                <Icon name="attach" />
-                                                {mode === 'reference'
-                                                    ? '引用文件'
-                                                    : '附加内容（≤256 KiB）'}
-                                            </button>
-                                        ),
-                                    )}
-                                </>
+                                <button
+                                    role="menuitem"
+                                    disabled={!available || !!attaching}
+                                    title="只引用文件，未附加正文；有未保存编辑时请先保存"
+                                    onClick={() => {
+                                        setContextMenu(undefined);
+                                        void referenceFile(
+                                            contextMenu.rootId,
+                                            contextEntry.path,
+                                            contextEntry.name,
+                                        );
+                                    }}
+                                >
+                                    <Icon name="attach" />
+                                    引用文件
+                                </button>
                             )}
                             {contextEntry.type !== 'symlink' && (
                                 <button
@@ -1865,63 +1846,106 @@ export function App() {
                                         : '下载'}
                                 </button>
                             )}
-                            <div role="separator" />
-                            {(['rename', 'move'] as const).map((kind) => (
+                            {contextEntry.type !== 'symlink' && (
+                                <div role="separator" />
+                            )}
+                            {clipboard.allows('saveAs', contextEntry) && (
                                 <button
-                                    key={kind}
                                     role="menuitem"
-                                    disabled={
-                                        !canWrite(contextMenu.rootId) ||
-                                        contextEntry.type === 'symlink'
+                                    title="通过宿主选择目标 MCP、目录和名称"
+                                    onClick={() => {
+                                        setContextMenu(undefined);
+                                        void clipboard.sourceAction(
+                                            'saveAs',
+                                            contextEntry,
+                                        );
+                                    }}
+                                >
+                                    <Icon name="save" />
+                                    保存到其他 MCP
+                                </button>
+                            )}
+                            {clipboard.allows('copy', contextEntry) && (
+                                <button
+                                    role="menuitem"
+                                    aria-keyshortcuts="Control+C Meta+C"
+                                    title={
+                                        clipboard.canRelay(contextEntry)
+                                            ? '复制并将相对路径写入系统剪贴板（Ctrl/Cmd+C）'
+                                            : '仅复制相对路径（Ctrl/Cmd+C）'
                                     }
+                                    onClick={() => {
+                                        setContextMenu(undefined);
+                                        void clipboard.sourceAction(
+                                            'copy',
+                                            contextEntry,
+                                        );
+                                    }}
+                                >
+                                    <Icon name="copy" />
+                                    复制
+                                </button>
+                            )}
+                            {clipboard.allows('cut', contextEntry) && (
+                                <button
+                                    role="menuitem"
+                                    aria-keyshortcuts="Control+X Meta+X"
+                                    title="仅可在本应用同一根目录下粘贴（Ctrl/Cmd+X）"
+                                    onClick={() => {
+                                        setContextMenu(undefined);
+                                        void clipboard.sourceAction(
+                                            'cut',
+                                            contextEntry,
+                                        );
+                                    }}
+                                >
+                                    <Icon name="cut" />
+                                    剪切
+                                </button>
+                            )}
+                            {writableEntry &&
+                                (['rename', 'move'] as const).map((kind) => (
+                                    <button
+                                        key={kind}
+                                        role="menuitem"
+                                        onClick={() => {
+                                            const target = contextMenu;
+                                            setContextMenu(undefined);
+                                            void beginAction(
+                                                kind,
+                                                target.rootId,
+                                                contextEntry,
+                                            );
+                                        }}
+                                    >
+                                        <Icon
+                                            name={
+                                                kind === 'rename'
+                                                    ? 'edit'
+                                                    : 'move'
+                                            }
+                                        />
+                                        {kind === 'rename' ? '重命名' : '移动'}
+                                    </button>
+                                ))}
+                            {writableEntry && (
+                                <button
+                                    role="menuitem"
+                                    className="danger-text"
                                     onClick={() => {
                                         const target = contextMenu;
                                         setContextMenu(undefined);
                                         void beginAction(
-                                            kind,
+                                            'delete',
                                             target.rootId,
                                             contextEntry,
                                         );
                                     }}
                                 >
-                                    <Icon
-                                        name={
-                                            kind === 'rename' ? 'edit' : 'move'
-                                        }
-                                    />
-                                    {kind === 'rename' ? '重命名' : '移动'}
+                                    <Icon name="trash" />
+                                    删除…
                                 </button>
-                            ))}
-                            <button
-                                role="menuitem"
-                                onClick={() => {
-                                    setContextMenu(undefined);
-                                    void copy(contextEntry.path);
-                                }}
-                            >
-                                <Icon name="copy" />
-                                复制相对路径
-                            </button>
-                            <button
-                                role="menuitem"
-                                className="danger-text"
-                                disabled={
-                                    !canWrite(contextMenu.rootId) ||
-                                    contextEntry.type === 'symlink'
-                                }
-                                onClick={() => {
-                                    const target = contextMenu;
-                                    setContextMenu(undefined);
-                                    void beginAction(
-                                        'delete',
-                                        target.rootId,
-                                        contextEntry,
-                                    );
-                                }}
-                            >
-                                <Icon name="trash" />
-                                删除…
-                            </button>
+                            )}
                         </>
                     )}
                 </FileContextMenu>
@@ -1977,7 +2001,7 @@ export function App() {
                             ref={breadcrumbs}
                             className="breadcrumbs"
                             aria-label="当前位置"
-                            title={`所选位置：/${directory}；右键项目操作，空白处操作根目录`}
+                            title={`所选位置：/${directory}`}
                         >
                             <button
                                 title="返回根目录"
@@ -2052,12 +2076,62 @@ export function App() {
                             disabled={!available || !activeTab}
                             onClick={locateCurrentFile}
                         />
-                        <IconButton
-                            name="refresh"
-                            title="刷新当前目录"
-                            disabled={!available}
-                            onClick={refresh}
-                        />
+                        {canWrite(rootId) && (
+                            <div className="menu-anchor upload-menu">
+                                <button
+                                    type="button"
+                                    className="upload-button"
+                                    aria-label="上传"
+                                    aria-haspopup="menu"
+                                    aria-expanded={menu === 'upload'}
+                                    title={`上传到 ${uploadPath}`}
+                                    onClick={() =>
+                                        setMenu(
+                                            menu === 'upload' ? null : 'upload',
+                                        )
+                                    }
+                                >
+                                    <Icon name="upload" />
+                                    <span>上传</span>
+                                </button>
+                                {menu === 'upload' && (
+                                    <Menu
+                                        label="上传"
+                                        onClose={() => setMenu(null)}
+                                    >
+                                        <div
+                                            className="upload-target"
+                                            title={uploadPath}
+                                        >
+                                            上传到 <bdi>{uploadPath}</bdi>
+                                        </div>
+                                        <button
+                                            role="menuitem"
+                                            onClick={() =>
+                                                beginUpload(rootId, directory)
+                                            }
+                                        >
+                                            <Icon name="file" />
+                                            上传文件
+                                        </button>
+                                        <button
+                                            role="menuitem"
+                                            title="保留相对路径；不会上传浏览器未提供的空目录，覆盖需逐文件确认"
+                                            onClick={() =>
+                                                beginUpload(
+                                                    rootId,
+                                                    directory,
+                                                    true,
+                                                )
+                                            }
+                                        >
+                                            <Icon name="folder" />
+                                            上传文件夹（不含空目录）
+                                        </button>
+                                    </Menu>
+                                )}
+                            </div>
+                        )}
                         <input
                             ref={uploadInput}
                             type="file"
@@ -2089,22 +2163,17 @@ export function App() {
                                 );
                             }}
                         />
-                        {readingDrop && (
-                            <div
-                                className="folder-drop-preparation"
-                                role="status"
-                            >
-                                <span>正在读取文件夹…</span>
-                                <button
-                                    onClick={() =>
-                                        dropPreparation.current?.abort()
-                                    }
-                                >
-                                    取消
-                                </button>
-                            </div>
-                        )}
                     </header>
+                    {readingDrop && (
+                        <div className="folder-drop-preparation" role="status">
+                            <span>正在读取文件夹…</span>
+                            <button
+                                onClick={() => dropPreparation.current?.abort()}
+                            >
+                                取消
+                            </button>
+                        </div>
+                    )}
                     {rootsError && (
                         <div className="list-error" role="alert">
                             <p>{rootsError}</p>
@@ -2119,7 +2188,8 @@ export function App() {
                             lifecycle.visible &&
                             (splitView || mobilePane === 'files')
                         }
-                        available={available}
+                        available={available && !movingSource}
+                        clipboard={clipboard}
                         activePath={
                             activeTab?.rootId === rootId
                                 ? activeTab.path
@@ -2168,7 +2238,7 @@ export function App() {
                         onDirectoryDrop={() =>
                             setNotice({
                                 kind: 'error',
-                                text: '文件夹粘贴暂不支持。请在目录菜单选择“上传文件夹”；浏览器未提供的空目录不会上传。',
+                                text: '系统文件夹粘贴暂不支持。请在顶部“上传”菜单选择“上传文件夹”；浏览器未提供的空目录不会上传。',
                             })
                         }
                         onSelect={selectEntry}
@@ -2182,12 +2252,7 @@ export function App() {
                             )
                         }
                         onBlankMenu={(trigger, x, y) =>
-                            showContextMenu(
-                                { kind: 'folder', directory: '' },
-                                trigger,
-                                x,
-                                y,
-                            )
+                            showContextMenu({ kind: 'blank' }, trigger, x, y)
                         }
                         creation={
                             creation?.rootId === rootId ? creation : undefined
@@ -2435,6 +2500,7 @@ export function App() {
                                             aria-label="保存（Ctrl/Cmd+S）"
                                             disabled={
                                                 !available ||
+                                                movingTab(activeTab) ||
                                                 activeTab.readOnly ||
                                                 !canWrite(activeTab.rootId) ||
                                                 activeTab.busy ||
@@ -2485,11 +2551,10 @@ export function App() {
                                                     onClick={() =>
                                                         fileMenuAction(
                                                             () =>
-                                                                void attachFile(
+                                                                void referenceFile(
                                                                     activeTab.rootId,
                                                                     activeTab.path,
                                                                     activeTab.name,
-                                                                    activeTab.size,
                                                                 ),
                                                         )
                                                     }
@@ -2506,33 +2571,6 @@ export function App() {
                                                         : isDirty(activeTab)
                                                           ? '先保存再引用'
                                                           : '引用文件'}
-                                                </button>
-                                                <button
-                                                    role="menuitem"
-                                                    disabled={
-                                                        !available ||
-                                                        !!attaching ||
-                                                        activeTab.busy ||
-                                                        isDirty(activeTab) ||
-                                                        activeTab.size >
-                                                            256 * 1024
-                                                    }
-                                                    title="附加已保存的内容，上限 256 KiB；不会自动保存或发送"
-                                                    onClick={() =>
-                                                        fileMenuAction(
-                                                            () =>
-                                                                void attachFile(
-                                                                    activeTab.rootId,
-                                                                    activeTab.path,
-                                                                    activeTab.name,
-                                                                    activeTab.size,
-                                                                    'content',
-                                                                ),
-                                                        )
-                                                    }
-                                                >
-                                                    <Icon name="attach" />
-                                                    附加内容（≤256 KiB）
                                                 </button>
                                                 {activeTab.kind === 'text' && (
                                                     <>
@@ -2723,6 +2761,7 @@ export function App() {
                                                 )
                                             }
                                             readOnly={
+                                                movingTab(tab) ||
                                                 tab.readOnly ||
                                                 !canWrite(tab.rootId)
                                             }
