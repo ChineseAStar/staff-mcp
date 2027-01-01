@@ -147,7 +147,6 @@ export function useFileClipboard({
 
     async function sendSource(method: 'fileCopy' | 'fileSaveAs', entry: Entry) {
         assertSaved(entry.path);
-        if (method === 'fileCopy') pendingCut.current = undefined;
         await relay(method, {
             rootId,
             path: entry.path,
@@ -156,6 +155,9 @@ export function useFileClipboard({
     }
 
     async function copyEntry(entry: Entry) {
+        // A new copy supersedes a cut even on path-only hosts or when relay fails.
+        pendingCut.current = undefined;
+        setClipboard(undefined);
         if (!canRelay(entry)) return copyText(entry.path);
         // Dispatch both while the copy gesture is active. Either can succeed alone.
         const [file, path] = await Promise.allSettled([

@@ -410,8 +410,11 @@ class FileManagerBridge {
     }
 
     readHostDrop(batchId: string, signal: AbortSignal): Promise<unknown> {
-        // Cancel remains a local, idempotent cleanup call even after disconnect.
-        const cancel = () => {
+        // prepareDrop owns the host cancellation for every failure path.
+        // Here only retire the outstanding local read so it cannot resolve late.
+        if (signal.aborted) return Promise.reject(signal.reason);
+        const read = this.request<unknown>('fileDropRead', { batchId });
+        const abort = () => {
             for (const [id, pending] of this.pending) {
                 if (
                     pending.method !== 'fileDropRead' ||
@@ -420,27 +423,11 @@ class FileManagerBridge {
                     continue;
                 clearTimeout(pending.timer);
                 this.pending.delete(id);
-                pending.reject(new Error('已停止读取拖放文件。'));
+                pending.reject(signal.reason);
             }
-            void this.request('fileDropCancel', { batchId }).catch(() => {});
         };
-        if (signal.aborted) {
-            cancel();
-            return Promise.reject(signal.reason);
-        }
-        const read = this.request<unknown>('fileDropRead', { batchId });
-        let abort: () => void = () => {};
-        return new Promise<unknown>((resolve, reject) => {
-            abort = () => {
-                cancel();
-                reject(signal.reason);
-            };
-            signal.addEventListener('abort', abort, { once: true });
-            void read.then(resolve, (error) => {
-                cancel();
-                reject(error);
-            });
-        }).finally(() => signal.removeEventListener('abort', abort));
+        signal.addEventListener('abort', abort, { once: true });
+        return read.finally(() => signal.removeEventListener('abort', abort));
     }
 
     post(message: { type: 'app-state'; dirty: boolean }) {
