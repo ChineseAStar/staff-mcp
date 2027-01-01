@@ -59,7 +59,7 @@ export async function closeSessions(): Promise<boolean> {
 }
 
 function cleanupSession(session: McpSession, state: 'stopping' | 'exited' = 'stopping'): Promise<void> {
-    if (session.cleanup) return session.cleanup;
+    if (session.cleanup) return waitForCleanup(session.cleanup);
     if (sessions.get(session.sessionId) !== session) return Promise.resolve();
 
     // Fence access and share a single cleanup before firing abort or change callbacks.
@@ -85,19 +85,23 @@ function cleanupSession(session: McpSession, state: 'stopping' | 'exited' = 'sto
             // Failed cleanup retains the slot and can be retried by an explicit stop.
             session.cleanup = undefined;
         });
-    // A descendant may hold the pipes open. Bound the caller's wait, not ownership:
-    // the cleanup above continues and releases the slot only on actual closure.
+    session.cleanup = cleanup;
+    session.state = state;
+    const reason = state === 'exited' ? 'exited unexpectedly' : 'was stopped';
+    session.controller.abort(new Error(`MCP session '${session.sessionId}' ${reason}.`));
+    sessionsChanged();
+    return waitForCleanup(cleanup);
+}
+
+// A descendant may hold the pipes open. Keep a single teardown, but give
+// each explicit stop its own deadline instead of reusing an expired race.
+function waitForCleanup(cleanup: Promise<void>): Promise<void> {
     const deadline = Promise.withResolvers<never>();
     const timer = setTimeout(
         () => deadline.reject(new Error('Child closure not confirmed.')),
         CLEANUP_WAIT_MS,
     );
-    session.cleanup = Promise.race([cleanup, deadline.promise]).finally(() => clearTimeout(timer));
-    session.state = state;
-    const reason = state === 'exited' ? 'exited unexpectedly' : 'was stopped';
-    session.controller.abort(new Error(`MCP session '${session.sessionId}' ${reason}.`));
-    sessionsChanged();
-    return session.cleanup;
+    return Promise.race([cleanup, deadline.promise]).finally(() => clearTimeout(timer));
 }
 
 function message(error: unknown): string {

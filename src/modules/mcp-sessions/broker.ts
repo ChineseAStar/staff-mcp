@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { createConnection, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { CallToolResultSchema } from '@modelcontextprotocol/core';
@@ -155,6 +156,7 @@ class BrokerOwner {
     private attaching?: Promise<Lease | undefined>;
     private starting?: Promise<void>;
     private changed?: () => void;
+    private watcher?: FSWatcher;
 
     constructor(private readonly config: SessionBroker) {}
 
@@ -178,13 +180,33 @@ class BrokerOwner {
 
     subscribe(callback: () => void) {
         this.changed = callback;
+        // No socket exists until the first start. Ask the host to refresh when
+        // another connection starts a manager, including after an idle exit.
+        this.watcher?.close();
+        try {
+            const socket = brokerPath(this.config.scope);
+            this.watcher = watch(
+                dirname(socket),
+                { persistent: false },
+                (_, name) => {
+                    if (!this.lease && name === basename(socket)) callback();
+                },
+            );
+            const watcher = this.watcher;
+            watcher.on('error', () => watcher.close());
+        } catch {
+            // Notifications are hints. Explicit list still checks the manager.
+        }
         return () => {
-            if (this.changed === callback) this.changed = undefined;
+            if (this.changed !== callback) return;
+            this.changed = undefined;
+            this.watcher?.close();
         };
     }
 
     close() {
         this.changed = undefined;
+        this.watcher?.close();
         this.lifetime.abort();
         this.lease?.socket.destroy();
     }
