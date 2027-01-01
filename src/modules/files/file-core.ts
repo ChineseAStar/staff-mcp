@@ -355,10 +355,7 @@ export class FileCore {
         }
     }
     /** Standard tools retain their path and result contracts, but share the extension's lock. */
-    async validateToolPath(
-        full: string,
-        missingParents = false,
-    ): Promise<string> {
+    async validateToolPath(full: string): Promise<string> {
         this.checkPrivate(full);
         const roots = [...this.rootMap.values()]
             .filter((root) => inside(root.directory, full))
@@ -374,7 +371,6 @@ export class FileCore {
             relative.split('/').some((part) => part.startsWith('.staff-write-'))
         )
             fail('OUTSIDE_ROOT', 'Reserved temporary path');
-        // Preserve ordinary tools' literal filenames and recursive parent creation.
         // Unlike extension RPC paths, these have already been resolved by SecurityManager.
         let current = path.parse(full).root;
         // The filesystem root already includes the Windows drive or UNC share.
@@ -383,38 +379,23 @@ export class FileCore {
             .split(path.sep)
             .filter(Boolean)) {
             current = path.join(current, part);
-            try {
-                const st = await fs.lstat(current);
-                if (st.isSymbolicLink())
-                    fail(
-                        'SYMLINK_NOT_ALLOWED',
-                        'Symbolic links are not followed',
-                    );
-                if (!st.isDirectory() && !st.isFile())
-                    fail('NOT_FILE', 'Unsupported filesystem object');
-                if (current !== full && !st.isDirectory())
-                    fail('NOT_DIRECTORY', 'Parent is not a directory');
-            } catch (e) {
-                if (
-                    !missingParents ||
-                    (e as NodeJS.ErrnoException).code !== 'ENOENT'
-                )
-                    throw e;
-            }
+            const st = await fs.lstat(current);
+            if (st.isSymbolicLink())
+                fail('SYMLINK_NOT_ALLOWED', 'Symbolic links are not followed');
+            if (!st.isDirectory() && !st.isFile())
+                fail('NOT_FILE', 'Unsupported filesystem object');
+            if (current !== full && !st.isDirectory())
+                fail('NOT_DIRECTORY', 'Parent is not a directory');
         }
         return full;
     }
     withWriteLock<T>(task: () => Promise<T>): Promise<T> {
         return this.mutex.run(task);
     }
-    async toolWrite<T>(
-        full: string,
-        task: () => Promise<T>,
-        missingParents = false,
-    ): Promise<T> {
+    async toolWrite<T>(full: string, task: () => Promise<T>): Promise<T> {
         return this.mutex.run(async () => {
             this.protectRoots(full);
-            await this.validateToolPath(full, missingParents);
+            await this.validateToolPath(full);
             const result = await task();
             if (
                 !(

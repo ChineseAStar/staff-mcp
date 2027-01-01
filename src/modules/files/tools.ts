@@ -16,8 +16,8 @@ export function registerFileTools(server: McpServer, security: SecurityManager, 
     const full = security.resolveAndValidatePath(filePath);
     return core ? core.validateToolPath(full) : full;
   };
-  const controlledWrite = <T>(full: string, task: () => Promise<T>, missingParents = false) =>
-    enqueueFileWrite(full, () => core ? core.toolWrite(full, task, missingParents) : task());
+  const controlledWrite = <T>(full: string, task: () => Promise<T>) =>
+    enqueueFileWrite(full, () => core ? core.toolWrite(full, task) : task());
   const pathDescription = security.mode === "container"
     ? "Path relative to the workspace, or an absolute path in the container."
     : "Path relative to the workspace, or an absolute path within the allowed directories.";
@@ -177,37 +177,6 @@ export function registerFileTools(server: McpServer, security: SecurityManager, 
       } catch (error: any) {
         return {
           content: [{ type: "text", text: `Error editing file: ${error.message}` }],
-          isError: true,
-        };
-      }
-    }
-  );
-
-  // write_file
-  server.registerTool(
-    "write_file",
-    {
-      _meta,
-      description: "Write or overwrite a file.",
-      inputSchema: z.object({
-        path: z.string().describe(pathDescription),
-        content: z.string().describe("Content to write into the file."),
-      }).strict(),
-    },
-    async ({ path: filePath, content }) => {
-      try {
-        const validatedPath = security.resolveAndValidatePath(filePath);
-        await controlledWrite(validatedPath, async () => {
-          await fs.mkdir(path.dirname(validatedPath), { recursive: true });
-          await atomicWriteFile(validatedPath, content);
-        }, true);
-
-        return {
-          content: [{ type: "text", text: `Successfully wrote file: ${filePath}` }],
-        };
-      } catch (error: any) {
-        return {
-          content: [{ type: "text", text: `Error writing file: ${error.message}` }],
           isError: true,
         };
       }

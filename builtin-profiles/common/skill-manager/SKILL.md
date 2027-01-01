@@ -15,7 +15,7 @@ Skills are stored as directories containing a `SKILL.md` file. They can be insta
 4. **Global Level**: `~/.staff/skills/<skill-name>/SKILL.md`
 5. **Built-in Infrastructures**: `staff-mcp/builtin-profiles/...`
 
-**Profiles** are specific context configurations (e.g. `default`, `android-reverse`). They act as complete environments that can contain not only skills but also future configurations like `agent.md` (for MCP instructions overrides). 
+**Profiles** are specific context configurations (e.g. `default`, `my-project`). They act as complete environments that can contain not only skills but also future configurations like `agent.md` (for MCP instructions overrides).
 
 ### ⚠️ Security Boundaries & Default Scope
 - **Default to Workspace ONLY**: Unless the user explicitly says otherwise, you MUST assume all requests (install, uninstall, clear) apply ONLY to the standard project workspace (`<cwd>/.staff/skills/`).
@@ -50,5 +50,5 @@ When the user asks to remove, uninstall, or clear skills:
 4. If the user EXPLICITLY asks to remove a **global** or **profile** skill, DO NOT look for it. Just output the command and tell the user to run it themselves.
 
 ### 📝 Create a Custom Skill
-1. Assume **Project-level** by default. Use `write_file` to create `<cwd>/.staff/skills/<skill-name>/SKILL.md`.
+1. Assume **Project-level** by default. Use an authorized shell command to create `<cwd>/.staff/skills/<skill-name>/SKILL.md`.
 2. If the user explicitly asks for a **Global-level** skill, provide the file content in a code block and instruct the user to save it to `~/.staff/skills/<skill-name>/SKILL.md` manually.
