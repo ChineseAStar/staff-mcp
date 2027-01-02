@@ -10,6 +10,7 @@ import type { EditorView } from '@codemirror/view';
 import { redo, undo } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { bridge, BridgeError, errorMessage } from './bridge';
+import type { FileNavigation } from './bridge';
 import { TextEditor } from './Editor';
 import { isMarkdown, MarkdownPreview } from './MarkdownPreview';
 import { FileContextMenu } from './FileContextMenu';
@@ -72,6 +73,9 @@ interface FileTab {
     image?: string;
     preview?: boolean;
 }
+
+type LocateRequest = Pick<FileTab, 'rootId' | 'path'> &
+    ({ id: string; signal?: never } | { id?: never; signal: AbortSignal });
 
 interface Creation {
     kind: 'create' | 'mkdir';
@@ -159,7 +163,9 @@ export function App() {
     const lifecycle = useSyncExternalStore(bridge.subscribe, bridge.snapshot);
     const available = lifecycle.enabled && lifecycle.connected;
     const [roots, setRoots] = useState<Root[]>([]);
-    const [rootsLoading, setRootsLoading] = useState(false);
+    const [rootsLoading, setRootsLoading] = useState(true);
+    const [navigation, setNavigation] = useState<FileNavigation>();
+    useEffect(() => bridge.onNavigate(setNavigation), []);
     const [rootsError, setRootsError] = useState('');
     const [rootId, setRootId] = useState('');
     const [directory, setDirectory] = useState('');
@@ -348,8 +354,7 @@ export function App() {
     const activeTab = tabs.find((tab) => tab.id === activeTabId);
     const activeTabRef = useRef(activeTab);
     activeTabRef.current = activeTab;
-    const [locateRequest, setLocateRequest] =
-        useState<Pick<FileTab, 'id' | 'rootId' | 'path'>>();
+    const [locateRequest, setLocateRequest] = useState<LocateRequest>();
     const startedLocate = useRef<typeof locateRequest>(undefined);
     const [locatedRow, setLocatedRow] = useState<{
         path: string;
@@ -419,6 +424,7 @@ export function App() {
 
     useEffect(() => {
         if (available) void loadRoots();
+        else setRootsLoading(true);
         return () => {
             rootsRequest.current++;
             initialPage.current = undefined;
@@ -565,29 +571,24 @@ export function App() {
         // scope/tab change cancels it; it must not restart on returning.
         if (!request || startedLocate.current === request) return;
         startedLocate.current = request;
-        if (
-            !splitView ||
-            !available ||
-            rootId !== request.rootId ||
-            activeTab?.id !== request.id ||
-            activeTab.path !== request.path
-        )
-            return;
         let cancelled = false;
         const intent = actionIntent.current;
         const valid = () =>
             !cancelled &&
-            splitView &&
             actionIntent.current === intent &&
             actionContext.current.available &&
             actionContext.current.rootId === request.rootId &&
-            activeTabRef.current?.id === request.id &&
-            activeTabRef.current.path === request.path;
+            (request.signal
+                ? !request.signal.aborted
+                : splitView &&
+                  activeTabRef.current?.id === request.id &&
+                  activeTabRef.current.path === request.path);
+        if (!valid()) return;
         void tree.locate(request.path, valid).then(
             (entry) => {
                 if (!entry || !valid()) return;
                 setSelected(entry);
-                setDirectory(parentPath(entry.path));
+                if (!request.signal) setDirectory(parentPath(entry.path));
                 setLocatedRow({ path: entry.path, intent });
             },
             (error: unknown) => {
@@ -633,9 +634,80 @@ export function App() {
     };
 
     // An unconfirmed open can return metadata alone, never an oversized body.
+    const readTextTab = async (
+        tab: FileTab,
+        confirmed: boolean,
+    ): Promise<Partial<FileTab>> => {
+        const replacingText = tab.kind === 'text';
+        try {
+            const result = await bridge.request<OpenTextResult>('openText', {
+                rootId: tab.rootId,
+                path: tab.path,
+                confirmed,
+            });
+            const readOnly = result.readOnly || result.size > TEXT_LIMIT;
+            if (result.text === undefined) {
+                // Keep an existing document intact until its replacement is ready.
+                if (replacingText)
+                    throw new Error(
+                        result.size > TEXT_PREVIEW_LIMIT
+                            ? '文件达到 5 MiB，不支持在线文本预览，请下载查看。'
+                            : '文件超过自动读取上限，请确认后重新读取。',
+                    );
+                return {
+                    kind: 'pending',
+                    size: result.size,
+                    readOnly,
+                    preview: false,
+                    conflict: false,
+                };
+            }
+            return {
+                kind: 'text',
+                text: result.text,
+                savedText: result.text,
+                version: result.version,
+                encoding: result.encoding,
+                size: result.size,
+                readOnly,
+                conflict: false,
+                preview: replacingText
+                    ? tab.preview
+                    : isMarkdown(tab.name) && result.size <= TEXT_LIMIT,
+                revision: tab.revision + 1,
+            };
+        } catch (error) {
+            if (replacingText) {
+                return {
+                    error: `重新读取失败，草稿已保留。${errorMessage(error)}`,
+                };
+            } else if (
+                error instanceof BridgeError &&
+                error.code === 'BINARY_FILE'
+            ) {
+                return {
+                    kind: 'binary',
+                    error: undefined,
+                    preview: false,
+                    conflict: false,
+                };
+            } else if (
+                error instanceof BridgeError &&
+                error.code === 'TOO_LARGE'
+            ) {
+                // Even a confirmed preview can exceed the escaped wire budget.
+                return {
+                    kind: 'binary',
+                    error: errorMessage(error),
+                };
+            } else {
+                return { error: errorMessage(error) };
+            }
+        }
+    };
+
     const loadText = async (tab: FileTab, confirmed = false) => {
         if (!available || loadingTabs.current.has(tab.id)) return;
-        const replacingText = tab.kind === 'text';
         const epoch = actionContext.current.epoch;
         const isCurrent = () =>
             epoch === actionContext.current.epoch &&
@@ -649,72 +721,8 @@ export function App() {
         loadingTabs.current.add(tab.id);
         updateTab(tab.id, { busy: true, error: undefined });
         try {
-            const result = await bridge.request<OpenTextResult>('openText', {
-                rootId: tab.rootId,
-                path: tab.path,
-                confirmed,
-            });
-            if (!isCurrent()) return;
-            const readOnly = result.readOnly || result.size > TEXT_LIMIT;
-            if (result.text === undefined) {
-                // Keep an existing document intact until its replacement is ready.
-                if (replacingText)
-                    throw new Error(
-                        result.size > TEXT_PREVIEW_LIMIT
-                            ? '文件达到 5 MiB，不支持在线文本预览，请下载查看。'
-                            : '文件超过自动读取上限，请确认后重新读取。',
-                    );
-                updateTab(tab.id, {
-                    kind: 'pending',
-                    size: result.size,
-                    readOnly,
-                    preview: false,
-                    conflict: false,
-                });
-                return;
-            }
-            updateTab(tab.id, {
-                kind: 'text',
-                text: result.text,
-                savedText: result.text,
-                version: result.version,
-                encoding: result.encoding,
-                size: result.size,
-                readOnly,
-                conflict: false,
-                preview: replacingText
-                    ? tab.preview
-                    : isMarkdown(tab.name) && result.size <= TEXT_LIMIT,
-                revision: tab.revision + 1,
-            });
-        } catch (error) {
-            if (!isCurrent()) return;
-            if (replacingText) {
-                updateTab(tab.id, {
-                    error: `重新读取失败，草稿已保留。${errorMessage(error)}`,
-                });
-            } else if (
-                error instanceof BridgeError &&
-                error.code === 'BINARY_FILE'
-            ) {
-                updateTab(tab.id, {
-                    kind: 'binary',
-                    error: undefined,
-                    preview: false,
-                    conflict: false,
-                });
-            } else if (
-                error instanceof BridgeError &&
-                error.code === 'TOO_LARGE'
-            ) {
-                // Even a confirmed preview can exceed the escaped wire budget.
-                updateTab(tab.id, {
-                    kind: 'binary',
-                    error: errorMessage(error),
-                });
-            } else {
-                updateTab(tab.id, { error: errorMessage(error) });
-            }
+            const patch = await readTextTab(tab, confirmed);
+            if (isCurrent()) updateTab(tab.id, patch);
         } finally {
             loadingTabs.current.delete(tab.id);
             updateTab(tab.id, { busy: false });
@@ -725,6 +733,7 @@ export function App() {
         targetRoot: string,
         path: string,
         entry?: Entry,
+        signal?: AbortSignal,
     ) => {
         const existing = tabsRef.current.find(
             (tab) => tab.rootId === targetRoot && tab.path === path,
@@ -736,14 +745,36 @@ export function App() {
         const key = `${targetRoot}\0${path}`;
         if (openingPaths.current.has(key)) return;
         const epoch = actionContext.current.epoch;
+        const intent = actionIntent.current;
+        const current = () =>
+            epoch === actionContext.current.epoch &&
+            actionContext.current.available &&
+            (!signal || (!signal.aborted && actionIntent.current === intent));
+        // Release immediately on supersession, including a second click on
+        // the same path. The old response must not release the new open.
+        const release = () => {
+            openingPaths.current.delete(key);
+            setOpening(openingPaths.current.size > 0);
+        };
         openingPaths.current.add(key);
+        signal?.addEventListener('abort', release, { once: true });
         setOpening(true);
         try {
-            if (entry?.type === 'directory') {
+            if (!entry) {
+                const stat = await bridge.request<FileStat>('stat', {
+                    rootId: targetRoot,
+                    path,
+                });
+                if (!current()) return;
+                entry = { ...stat, path, name: fileName(path) };
+            }
+            if (entry.type === 'directory') {
                 navigate(path, targetRoot);
+                if (signal)
+                    setLocateRequest({ rootId: targetRoot, path, signal });
                 return;
             }
-            if (entry?.type === 'symlink') {
+            if (entry.type === 'symlink') {
                 throw new Error('符号链接仅供识别；不允许跟随链接。');
             }
             const imageMimeType = rasterMimeTypes.get(
@@ -759,7 +790,7 @@ export function App() {
                 savedText: '',
                 version: '',
                 encoding: '',
-                size: entry?.size ?? 0,
+                size: entry.size,
                 readOnly: !!roots.find((item) => item.rootId === targetRoot)
                     ?.readOnly,
                 revision: 0,
@@ -778,24 +809,50 @@ export function App() {
                 } catch (error) {
                     tab.error = errorMessage(error);
                 }
+            } else if (signal) {
+                // A host open is provisional through the last async read. Do
+                // not leave a pending tab behind on reset or a newer route.
+                Object.assign(tab, await readTextTab(tab, false));
             }
-            if (
-                epoch !== actionContext.current.epoch ||
-                !actionContext.current.available
-            )
-                return;
+            if (!current()) return;
             setTabs((current) => [...current, tab]);
-            setActiveTabId(tab.id);
-            setMobileView('editor');
-            if (!imageMimeType) await loadText(tab);
+            if (signal) revealTab(tab);
+            else {
+                setActiveTabId(tab.id);
+                setMobileView('editor');
+                if (!imageMimeType) await loadText(tab);
+            }
         } catch (error) {
-            if (epoch === actionContext.current.epoch)
+            if (current())
                 setNotice({ kind: 'error', text: errorMessage(error) });
         } finally {
-            openingPaths.current.delete(key);
-            setOpening(openingPaths.current.size > 0);
+            signal?.removeEventListener('abort', release);
+            if (!signal?.aborted) release();
         }
     };
+
+    useEffect(() => {
+        // Wait for initialDirectory (or a fresh roots response) and then the
+        // main tree's own render. Neither startup nor a root change may undo
+        // the selection or invalidate the read's captured epoch.
+        if (!navigation || !available || rootsLoading || rootsError) return;
+        const { path, signal } = navigation;
+        if (signal.aborted) return;
+        if (!roots.some((item) => item.rootId === 'main')) {
+            setNavigation(undefined);
+            setNotice({ kind: 'error', text: '工作区根目录不可用。' });
+            return;
+        }
+        if (rootId !== 'main') {
+            navigate('', 'main');
+            return;
+        }
+        setNavigation(undefined);
+        actionIntent.current++;
+        setStatLoading(false);
+        if (path) void openPath('main', path, undefined, signal);
+        else navigate('');
+    }, [navigation, available, rootsLoading, rootsError, roots, rootId]);
 
     const openEntry = (entry: Entry) => {
         actionIntent.current++;
@@ -2197,7 +2254,7 @@ export function App() {
                         }
                         selectedPath={selected?.path}
                         locateRequest={
-                            splitView &&
+                            (splitView || mobilePane === 'files') &&
                             available &&
                             locatedRow?.intent === actionIntent.current
                                 ? locatedRow

@@ -91,9 +91,47 @@ const fileMethods = new Set([
     'delete',
 ]);
 
+export interface FileNavigation {
+    path: string;
+    signal: AbortSignal;
+}
+
+function navigationPath(route: unknown): string | undefined {
+    const prefix = '/main/';
+    if (
+        typeof route !== 'string' ||
+        route.length > 8192 ||
+        !route.startsWith(prefix)
+    )
+        return;
+    const parts = route.slice(prefix.length).split('/');
+    if (parts.at(-1) === '') parts.pop(); // Root or one trailing slash.
+    // Split before decoding. RPC paths are literal, including names like '%2F'.
+    try {
+        for (const [index, part] of parts.entries()) {
+            if (!/^[A-Za-z0-9._~!$&'()*+,;=:@%-]+$/.test(part)) return;
+            const decoded = decodeURIComponent(part);
+            if (
+                decoded === '.' ||
+                decoded === '..' ||
+                /[/\\\p{Cc}]/u.test(decoded) ||
+                (index === 0 && /^[a-zA-Z]:/.test(decoded))
+            )
+                return;
+            parts[index] = decoded;
+        }
+        return parts.join('/');
+    } catch {
+        return; // Malformed percent escape or UTF-8.
+    }
+}
+
 // File semantics belong to this app, not to the generic host bridge.
 class FileManagerBridge {
     private port?: MessagePort;
+    private navigation?: AbortController;
+    private pendingNavigation?: FileNavigation;
+    private navigationListener?: (navigation: FileNavigation) => void;
     private sequence = 0;
     private pending = new Map<
         string,
@@ -188,6 +226,21 @@ class FileManagerBridge {
     private receive = (event: MessageEvent) => {
         const data = event.data;
         if (!data || typeof data !== 'object') return;
+        if (data.type === 'navigation-reset') {
+            this.resetNavigation();
+            return;
+        }
+        if (data.type === 'navigate') {
+            if (!this.state.connected || !this.state.enabled) return;
+            const path = navigationPath(data.route);
+            if (path === undefined) return;
+            this.resetNavigation();
+            this.navigation = new AbortController();
+            const request = { path, signal: this.navigation.signal };
+            if (this.navigationListener) this.navigationListener(request);
+            else this.pendingNavigation = request;
+            return;
+        }
         if (data.type === 'file-clipboard') {
             if (this.relayEnabled && typeof data.available === 'boolean') {
                 this.clipboardAvailable = data.available;
@@ -310,6 +363,7 @@ class FileManagerBridge {
     private setLifecycle(state: Lifecycle) {
         this.state = state;
         if (!state.connected || !state.enabled) {
+            this.resetNavigation();
             for (const [id, pending] of this.pending) {
                 if (
                     [
@@ -370,6 +424,25 @@ class FileManagerBridge {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
     };
+
+    private resetNavigation() {
+        this.navigation?.abort();
+        this.navigation = undefined;
+        this.pendingNavigation = undefined;
+    }
+
+    onNavigate(listener: (navigation: FileNavigation) => void) {
+        this.navigationListener = listener;
+        // The port can deliver the first route before React's first effect.
+        if (this.pendingNavigation) {
+            listener(this.pendingNavigation);
+            this.pendingNavigation = undefined;
+        }
+        return () => {
+            this.navigationListener = undefined;
+            this.resetNavigation();
+        };
+    }
 
     onProgress(listener: (progress: TransferProgress) => void) {
         this.progressListeners.add(listener);

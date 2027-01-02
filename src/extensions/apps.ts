@@ -25,6 +25,7 @@ const files = {
     resourceUri: FILE_UI_URI,
     mimeType: 'text/html',
     bridgeVersion: 1,
+    deepLink: { version: 1, routes: ['/main/{+path}'] },
     requiredExtensions: { [FILES]: 1, [DATA]: 1 },
     methods: [
         'initialDirectory',
