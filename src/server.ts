@@ -103,9 +103,6 @@ export function createServerFactory(
         security.mode === 'container' ? 'container' : 'roots',
     );
 
-    // Generate instructions with system-specific details (OS, shell, etc.)
-    const instructions = getMcpInstructions(workingDir, security);
-
     let filesCore: FileCore | undefined;
     if (options.enabled.includes('files')) {
         let rootsAvailable = true;
@@ -153,6 +150,7 @@ export function createServerFactory(
         ? new TerminalStore(terminalRuntime)
         : undefined;
     const features = { files: !!filesCore, terminal: !!terminalRuntime };
+    const instructions = getMcpInstructions(security, features.files);
 
     const commandOwners = new CommandOwners();
     const factory: ServerFactory = (context) => {

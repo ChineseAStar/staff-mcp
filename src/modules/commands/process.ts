@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { SHELL_INIT_COMMAND, shellInitPath } from '../../shell-init.js';
 
 const windows = process.platform === 'win32';
-const shell = windows ? true : existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
+export const commandShell = windows ? true : existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
 
 // Synchronous last resort only. No command IDs, output or lookup across owners.
 const liveGroups = new Set<number>();
@@ -54,7 +54,7 @@ export function spawnCommand(command: string, cwd: string): ChildProcess {
                   env: { ...process.env, BASH_ENV: undefined },
               },
           )
-        : spawn(command, { ...options, shell });
+        : spawn(command, { ...options, shell: commandShell });
     const pid = child.pid;
     if (pid !== undefined) {
         if (!liveGroups.size) process.once('exit', onExit);

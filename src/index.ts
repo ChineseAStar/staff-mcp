@@ -387,6 +387,7 @@ program
 
             // 7. Inject environment variable to detect docker proxy mode
             dockerArgs.push('-e', 'STAFF_MCP_IS_DOCKER=1');
+            dockerArgs.push('-e', 'STAFF_MCP_WORKSPACE_BIND=/workspace');
 
             // 8. Specify the target image
             dockerArgs.push(options.docker);
